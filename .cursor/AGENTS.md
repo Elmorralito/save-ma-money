@@ -23,19 +23,19 @@ Code-style enforcement stays in [`.cursor/rules/gen-custom/`](rules/gen-custom/)
 
 ### Repo Cursor skills
 
-Canonical content lives under [`.cursor/skills/`](skills/). The same three project
-skills are **symlinked** into [`.agents/skills/`](../.agents/skills/) for Codex /
-Agents discovery (see [`.agents/README.md`](../.agents/README.md)). Native Supabase
-skills stay only under `.agents/skills/`.
+Repo-owned skills live under [`.cursor/skills/`](skills/). Those three are **symlinked** into [`.agents/skills/`](../.agents/skills/) and [`.github/.agents/skills/`](../.github/.agents/skills/) for Codex, Claude Code, and GitHub Copilot (see [`.agents/README.md`](../.agents/README.md)). Edit those bodies only under `.cursor/skills/`.
 
-Skills are **independent** — invoke only the one the user asked for; do not chain
-`/create-issue` and `/plan-issue`.
+Project-level vendor skills are the two installs from [`supabase/agent-skills`](https://github.com/supabase/agent-skills). `npx skills update supabase supabase-postgres-best-practices -p -y` refreshes `.agents/skills/` and gitignored `skills-lock.json`. Copy those two directories onto `.github/.agents/skills/` afterward so both agent roots match. Leave the installed files as the package ships them. Release versions are the changelog headings (`supabase` **0.1.9**, `supabase-postgres-best-practices` **1.6.0**); upstream `SKILL.md` `metadata.version` can lag those tags. `.agents/skills/*` except the three symlinks is gitignored.
 
-| Skill                                       | Command         | Use when                                                                                             |
-| ------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------- |
-| [`create-issue/`](skills/create-issue/)     | `/create-issue` | File epic / program / child / bug from [`.github/ISSUE_TEMPLATE/`](../.github/ISSUE_TEMPLATE/)       |
-| [`plan-issue/`](skills/plan-issue/)         | `/plan-issue`   | Plan an existing child vs its epic: dep go/no-go → Architect → PM/BA roadmap → SME audit             |
-| [`pr-description/`](skills/pr-description/) | (PR body draft) | Fill [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) from full branch diff |
+Skills are **independent** — invoke only the one the user asked for; do not chain `/create-issue` and `/plan-issue`.
+
+| Skill                                                                                              | Command         | Use when                                                                                        |
+| -------------------------------------------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------- |
+| [`create-issue/`](skills/create-issue/)                                                            | `/create-issue` | File epic / program / child / bug from [`.github/ISSUE_TEMPLATE/`](../.github/ISSUE_TEMPLATE/)  |
+| [`plan-issue/`](skills/plan-issue/)                                                                | `/plan-issue`   | Plan an existing child vs its epic: dep go/no-go → Architect → PM/BA roadmap → SME audit        |
+| [`pr-description/`](skills/pr-description/)                                                        | (PR body draft) | Fill [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) from branch diff |
+| [`supabase/`](../.agents/skills/supabase/) (0.1.9)                                                 | (vendor)        | Any Supabase task: Auth, CLI, MCP, schema, security, debugging, logs                            |
+| [`supabase-postgres-best-practices/`](../.agents/skills/supabase-postgres-best-practices/) (1.6.0) | (vendor)        | Postgres schema, SQL, RLS, indexes, migrations, and query performance                           |
 
 Index also: [`.cursor/README.md`](README.md) · [`.agents/README.md`](../.agents/README.md) · rules: [`project_adapters.mdc`](rules/gen-custom/project_adapters.mdc) · [`github_issue_conventions.mdc`](rules/gen-custom/github_issue_conventions.mdc).
 
@@ -89,10 +89,12 @@ save-ma-money/
 │   └── scripts/                # deploy-dev.sh, api_image_smoke.sh, web_image_smoke.sh
 ├── scripts/                    # alembic.sh, auth_smoke.sh, export_openapi.{sh,py}, web_e2e_seed.{sh,py}, utils.sh
 ├── environments/               # PAPITA_ENV profiles (local|staging|production)
-├── docs/                       # design program + issue briefs
-├── .cursor/ · .agents/         # agent instructions + skills
-├── .strata/                    # agent memory
+├── docs/                       # design program + issue briefs (design/, issues/)
+├── .cursor/                    # adapters, gen-custom rules, skills
+├── .agents/                    # symlinks to .cursor/ adapters + repo skills; local Supabase skills
+├── .strata/                    # agent memory (hot/warm/cold tiers)
 └── .github/
+    ├── .agents/                # Copilot copies: repo skill symlinks + Supabase skills
     ├── actions/setup-poetry/   # Composite Poetry setup action
     ├── scripts/                # migration_check.sh, supply_chain_check.sh, branch_sync_check.sh, …
     └── workflows/              # quality-control, unittests-python, frontend-quality, web-e2e, release, docker-release, security
