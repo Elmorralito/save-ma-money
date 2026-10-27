@@ -1,4 +1,6 @@
-.DS_Store/
+# Ignore original utilities that have been moved into the skill
+utils/
+examples/.DS_Store/
 
 poetry.lock
 
