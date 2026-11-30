@@ -50,7 +50,7 @@ def test_google_oauth_start_and_callback_roundtrip(
     # Non-follow mode returns OAuthStartResponse JSON
     json_start = test_client.get("/api/v1/auth/oauth/google")
     assert json_start.status_code == 200
-    assert "accounts.google.com" in json_start.json()["url"]
+    assert urllib.parse.urlparse(json_start.json()["url"]).netloc == "accounts.google.com"
 
     # Follow mode sets opaque cookie and redirects to Google with sanitized return_to
     follow_start = test_client.get(
