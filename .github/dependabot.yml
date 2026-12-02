@@ -36,6 +36,12 @@ updates:
       python-backend:
         patterns:
           - "*"
+    # supabase-py pins httpx <0.29; drop this when upstream allows httpx 0.29+
+    ignore:
+      - dependency-name: httpx
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
 
   - package-ecosystem: npm
     directory: /
