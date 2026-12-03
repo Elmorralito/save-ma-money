@@ -60,7 +60,9 @@ class EmailFlowSettings(BaseIngestorSettings):
     orchestrator_enabled: bool = False
     orchestrator_email_ingest_cron: str = Field(
         default="0 * * * *",
+        # The field name stays in the choices so keyword construction still works; env vars win by alias.
         validation_alias=AliasChoices(
+            "orchestrator_email_ingest_cron",
             "PAPITA_INGESTOR_ORCHESTRATOR_EMAIL_INGEST_CRON",
             "PAPITA_INGESTOR_ORCHESTRATOR_CRON",
         ),
