@@ -14,6 +14,10 @@ from papita_ingestor_core.runner.ingestion_runner import IngestionRunner
 from papita_ingestor_core.types.records import FetchFilter, RunResult
 from papita_ingestor_email.enrichment import EmailFKEnricher
 from papita_ingestor_email.flow_settings import EmailFlowSettings
+from papita_ingestor_email.gmail_credentials import (
+    gmail_settings_for_connection,
+    store_refresh_token_if_rotated,
+)
 from papita_ingestor_email.owner import users_dto_for_owner_id
 from papita_ingestor_email.parsers import default_email_parsers
 from papita_ingestor_email.run_status import execute_with_run_status
@@ -65,6 +69,11 @@ def fetch_filter_from_connection(connection: IngestionConnectionDTO) -> FetchFil
     if connection.email_query:
         extra["q"] = connection.email_query
     return FetchFilter(since=since, extra=extra)
+
+
+def connection_has_channel_scope(connection: IngestionConnectionDTO) -> bool:
+    """Return True when the saved connection narrows which mail to read."""
+    return _has_channel_scope(fetch_filter_from_connection(connection))
 
 
 def _has_channel_scope(fetch_filter: FetchFilter | None) -> bool:
@@ -121,9 +130,21 @@ def _attach_fk_enricher(*, runner: IngestionRunner, db_conn: IngestionConnection
         logger.exception("Failed to attach EmailFKEnricher; proceeding without FK enrichment")
 
 
-def _load_db_connection(
+def _owner_from_wiring(wiring: EmailFlowDeps, settings: EmailFlowSettings) -> UsersDTO:
+    """Resolve the tenant owner from injected wiring or flow settings."""
+    candidate = wiring.owner
+    if isinstance(candidate, UsersDTO):
+        return candidate
+    if callable(candidate):
+        resolved = candidate()
+        if isinstance(resolved, UsersDTO):
+            return resolved
+    return users_dto_for_owner_id(settings.owner_id)
+
+
+def _load_owner_connection(
     *,
-    runner: IngestionRunner,
+    owner: UsersDTO,
     wiring: EmailFlowDeps,
     flow_name: str,
     should_persist_status: bool,
@@ -132,7 +153,6 @@ def _load_db_connection(
     conn_svc = wiring.connection_service or (IngestionConnectionService() if should_persist_status else None)
     if conn_svc is None or not hasattr(conn_svc, "get_connection_by_natural_key"):
         return None
-    owner = runner._resolve_owner()  # pylint: disable=protected-access  # intentional plugin seam
     try:
         found = conn_svc.get_connection_by_natural_key(owner=owner, provider="email", flow_name=flow_name)
     except Exception:  # pylint: disable=broad-except
@@ -188,7 +208,10 @@ def build_email_runner(deps: EmailFlowDeps | None = None) -> IngestionRunner:
     if wiring.source is not None:
         resolved_source = wiring.source
     elif wiring.connector_id == "gmail" and wiring.registry is None:
-        resolved_source = GmailSource(settings=wiring.gmail_settings)
+        resolved_source = GmailSource(
+            settings=wiring.gmail_settings,
+            on_credentials_refreshed=wiring.on_gmail_credentials_refreshed,
+        )
     else:
         resolved_source = active_registry.get_source(wiring.connector_id)
     resolved_bridge = wiring.bridge if wiring.bridge is not None else IngestionBridgeService()
@@ -225,43 +248,84 @@ def build_email_ingestion_flow(
     should_persist_status = wiring.persist_status if wiring.persist_status is not None else not settings.dry_run
 
     def _run_batch(fetch_filter: FetchFilter | None = None) -> RunResult:
-        runner = build_email_runner(wiring)
-        provider_label = "email" if wiring.connector_id == "gmail" else runner.source_id
-        eff_filter = fetch_filter
-        db_conn = _load_db_connection(
-            runner=runner,
+        using_real_bridge = wiring.bridge is None
+        should_establish = (
+            wiring.establish_db if wiring.establish_db is not None else (using_real_bridge and not settings.dry_run)
+        )
+        if should_establish:
+            establish_database_from_env(require=True)
+
+        owner = _owner_from_wiring(wiring, settings)
+        db_conn = _load_owner_connection(
+            owner=owner,
             wiring=wiring,
             flow_name=name,
             should_persist_status=should_persist_status,
         )
         if db_conn is not None:
-            _attach_fk_enricher(runner=runner, db_conn=db_conn)
+            if not db_conn.enabled:
+                logger.info(
+                    "Skipping disabled email ingestion connection id=%s owner_id=%s",
+                    db_conn.id,
+                    db_conn.owner_id,
+                )
+                return RunResult()
+            if not getattr(db_conn, "gmail_access_enabled", True):
+                logger.info(
+                    "Skipping email ingestion: per-user Gmail access is disabled id=%s owner_id=%s",
+                    db_conn.id,
+                    db_conn.owner_id,
+                )
+                return RunResult()
+
+        eff_filter = fetch_filter
         if eff_filter is None:
             if db_conn is not None:
-                if not db_conn.enabled:
-                    logger.info(
-                        "Skipping disabled email ingestion connection id=%s owner_id=%s",
-                        db_conn.id,
-                        db_conn.owner_id,
-                    )
-                    return RunResult()
-                if not getattr(db_conn, "gmail_access_enabled", True):
-                    logger.info(
-                        "Skipping email ingestion: per-user Gmail access is disabled id=%s owner_id=%s",
-                        db_conn.id,
-                        db_conn.owner_id,
-                    )
-                    return RunResult()
                 eff_filter = fetch_filter_from_connection(db_conn)
             else:
                 eff_filter = default_fetch_filter(settings)
             if not _has_channel_scope(eff_filter):
                 logger.warning(
                     "Skipping email ingestion: no channel filters configured for owner_id=%s flow_name=%s",
-                    settings.owner_id,
+                    owner.id,
                     name,
                 )
                 return RunResult()
+
+        run_wiring = wiring
+        if db_conn is not None and wiring.source is None and db_conn.gmail_refresh_token_enc:
+            gmail_settings = gmail_settings_for_connection(db_conn)
+            previous_refresh = gmail_settings.refresh_token or ""
+            conn_svc = wiring.connection_service or (IngestionConnectionService() if should_persist_status else None)
+
+            def _persist_rotated_refresh(credentials: object) -> None:
+                if conn_svc is None:
+                    return
+                rotated = str(getattr(credentials, "refresh_token", "") or "")
+                try:
+                    store_refresh_token_if_rotated(
+                        connection=db_conn,
+                        owner=owner,
+                        connection_service=conn_svc,
+                        previous_refresh_token=previous_refresh,
+                        refresh_token=rotated,
+                    )
+                except Exception:  # pylint: disable=broad-except
+                    logger.exception(
+                        "Failed to store rotated Gmail refresh token owner_id=%s",
+                        db_conn.owner_id,
+                    )
+
+            run_wiring = replace(
+                wiring,
+                gmail_settings=gmail_settings,
+                on_gmail_credentials_refreshed=_persist_rotated_refresh,
+            )
+
+        runner = build_email_runner(run_wiring)
+        if db_conn is not None:
+            _attach_fk_enricher(runner=runner, db_conn=db_conn)
+        provider_label = "email" if wiring.connector_id == "gmail" else runner.source_id
         return execute_with_run_status(
             runner,
             eff_filter,

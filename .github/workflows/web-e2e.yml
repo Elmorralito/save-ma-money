@@ -58,6 +58,7 @@ jobs:
           PAPITA_ENV=local
           AUTH_PROVIDER=local
           JWT_SECRET_KEY=ci-jwt-secret-key-minimum-32-characters-long
+          PASSWORD_AUTH_ENABLED=true
           AUTH_RATE_LIMIT_ENABLED=false
           API_RATE_LIMIT_ENABLED=false
           REDIS_RATE_LIMIT_ENABLED=false

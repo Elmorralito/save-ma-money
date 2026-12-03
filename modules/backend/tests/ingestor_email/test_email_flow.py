@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -615,3 +616,99 @@ def test_cli_once_applies_channel_filter_overrides(monkeypatch: object) -> None:
     assert captured[0].email_subjects == ["Alertas y Notificaciones"]
     assert captured[0].email_source_label == "Finanzas"
     assert captured[0].email_query == "in:inbox"
+
+
+def test_flow_uses_per_user_gmail_token_and_parsing_rules(monkeypatch) -> None:
+    """Hourly child run authenticates as the owner who enabled Gmail and applies their rules."""
+    from papita_ingestor_email.flows import email_flow as email_flow_mod
+    from papita_txnsmodel.access.ingestion.dto import IngestionConnectionDTO
+    from papita_txnsmodel.security.gmail_token_crypto import build_gmail_token_fernet
+
+    owner_id = uuid.uuid4()
+    plaintext = "refresh-for-drestrepo"
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-value")
+    monkeypatch.setenv("GMAIL_CLIENT_ID", "client-id")
+    monkeypatch.setenv("GMAIL_CLIENT_SECRET", "client-secret")
+    monkeypatch.delenv("GMAIL_TOKEN_FILE", raising=False)
+    ciphertext = build_gmail_token_fernet(jwt_secret_key="test-jwt-secret-value").encrypt(plaintext.encode()).decode()
+    db_conn = IngestionConnectionDTO(
+        id=uuid.uuid4(),
+        owner_id=owner_id,
+        provider="email",
+        flow_name="papita-email-ingestion",
+        enabled=True,
+        gmail_access_enabled=True,
+        gmail_connected_email="drestrepohinc@gmail.com",
+        gmail_refresh_token_enc=ciphertext,
+        lookback_hours=6,
+        email_senders=["alerts@bank.com"],
+        parsing_rules=[
+            {
+                "name": "drestrepo bank alerts",
+                "enabled": True,
+                "parser_mode": "auto",
+                "sender_match": "alerts@bank.com",
+            }
+        ],
+    )
+
+    class _ConnectionService:
+        def get_connection_by_natural_key(self, **_kwargs: object) -> IngestionConnectionDTO:
+            return db_conn
+
+        def upsert_connection(self, *, owner: UsersDTO, request: object, **kwargs: object) -> object:
+            return SimpleNamespace(id=db_conn.id)
+
+    captured: dict[str, object] = {}
+
+    def _gmail_ctor(settings=None, **kwargs: object):
+        captured["settings"] = settings
+        captured["on_credentials_refreshed"] = kwargs.get("on_credentials_refreshed")
+        return _FakeSource([])
+
+    log_lines: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            log_lines.append(record.getMessage())
+
+    logging.disable(logging.NOTSET)
+    credential_logger = logging.getLogger("papita_ingestor_email.gmail_credentials")
+    handler = _Capture()
+    credential_logger.addHandler(handler)
+    credential_logger.setLevel(logging.INFO)
+    credential_logger.disabled = False
+    try:
+        with (
+            patch("papita_ingestor_email.flows.email_flow.GmailSource", side_effect=_gmail_ctor),
+            patch("papita_ingestor_email.flows.email_flow._attach_fk_enricher") as attach,
+        ):
+            flow_fn = email_flow_mod.build_email_ingestion_flow(
+                deps=EmailFlowDeps(
+                    flow_settings=EmailFlowSettings(owner_id=owner_id, dry_run=True),
+                    bridge=_FakeBridge(),
+                    owner=users_dto_for_owner_id(owner_id),
+                    establish_db=False,
+                    verify_owner=False,
+                    persist_status=True,
+                    connection_service=_ConnectionService(),
+                    run_service=_FakeRunService(),
+                )
+            )
+            result = flow_fn(None)
+    finally:
+        credential_logger.removeHandler(handler)
+
+    logged = "\n".join(log_lines)
+    settings = captured["settings"]
+    assert settings is not None
+    assert settings.refresh_token == plaintext
+    assert callable(captured["on_credentials_refreshed"])
+    assert settings.token_file is None
+    assert result.fetched == 0
+    attach.assert_called_once()
+    assert attach.call_args.kwargs["db_conn"].gmail_connected_email == "drestrepohinc@gmail.com"
+    assert attach.call_args.kwargs["db_conn"].parsing_rules[0]["name"] == "drestrepo bank alerts"
+    # Logs identify the tenant by owner id only; mailbox addresses and tokens stay out.
+    assert "drestrepohinc@gmail.com" not in logged
+    assert plaintext not in logged

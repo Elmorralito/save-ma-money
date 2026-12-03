@@ -157,6 +157,48 @@ def test_fernet_hkdf_encrypts_and_supports_legacy_decryption() -> None:
     assert multi.decrypt(legacy_ct).decode("utf-8") == token
 
 
+def test_store_refresh_token_if_rotated_persists_only_a_new_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-value-32-characters!")
+    from papita_ingestor_email.gmail_credentials import store_refresh_token_if_rotated
+
+    class _Connection:
+        owner_id = uuid.uuid4()
+        gmail_connected_email = "owner@example.com"
+        gmail_access_enabled = True
+
+    stored: dict[str, object] = {}
+
+    class _Service:
+        def set_gmail_credentials(self, **kwargs: object) -> None:
+            stored.update(kwargs)
+
+    connection = _Connection()
+    assert (
+        store_refresh_token_if_rotated(
+            connection=connection,  # type: ignore[arg-type]
+            owner=object(),
+            connection_service=_Service(),
+            previous_refresh_token="same-token",
+            refresh_token="same-token",
+        )
+        is False
+    )
+    assert stored == {}
+    assert (
+        store_refresh_token_if_rotated(
+            connection=connection,  # type: ignore[arg-type]
+            owner=object(),
+            connection_service=_Service(),
+            previous_refresh_token="same-token",
+            refresh_token="rotated-token",
+        )
+        is True
+    )
+    ciphertext = str(stored["encrypted_refresh_token"])
+    assert ciphertext.startswith("gAAAA")
+    assert "rotated-token" not in ciphertext
+
+
 def test_verify_email_authentication_cases() -> None:
     assert verify_email_authentication({}) == (True, "no_auth_header")
     assert verify_email_authentication({"Authentication-Results": "dkim=pass; spf=pass"})[0] is True

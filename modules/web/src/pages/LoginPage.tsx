@@ -5,6 +5,15 @@ import { Navigate, useLocation } from "react-router-dom";
 import { bffSessionQueryOptions } from "@/auth/sessionQueries";
 import { OAuthProviderButtons } from "@/components/OAuthProviderButtons";
 
+const OAUTH_ERROR_MESSAGES = new Map<string, string>([
+  [
+    "account_exists",
+    "An account with this email already exists and was not created with Google. Sign in the way you originally signed up.",
+  ],
+]);
+
+const OAUTH_ERROR_FALLBACK = "Google sign-in failed. Please try again.";
+
 export function LoginPage() {
   const location = useLocation();
   const sessionQuery = useQuery(bffSessionQueryOptions());
@@ -40,7 +49,7 @@ export function LoginPage() {
           role="alert"
           className="rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-sm text-destructive"
         >
-          Google sign-in failed. Please try again.
+          {OAUTH_ERROR_MESSAGES.get(oauthError) ?? OAUTH_ERROR_FALLBACK}
         </p>
       ) : null}
 

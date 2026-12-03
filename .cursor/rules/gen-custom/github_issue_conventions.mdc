@@ -42,9 +42,9 @@ Issue/PR/commit type should track [Semantic Commit Messages](https://gist.github
 ✅ feat/PPT-036: [api] Accounts and categories CRUD (v3 model)
 ✅ fix/PPT-044: [api] Post-MVP API security and operational hardening
 ✅ ops/PPT-045: [api] Standardize uvicorn packaging in Compose
-✅ feat/PPT-032: [EPIC][api] FastAPI MVP on v3 model + Supabase PostgreSQL
+✅ feat/PPT-032: [EPIC][api] FastAPI MVP on v3 model + PostgreSQL
 ❌ harden/PPT-044: [api] …          ← not an official commit type
-❌ PPT-039: ops(api): Supabase B1…  ← wrong ordering
+❌ PPT-039: ops(api): Auth hardening…  ← wrong ordering
 ❌ feat(api): FastAPI MVP             ← missing PPT-NNN
 ```
 
@@ -137,7 +137,7 @@ Briefs index: [`docs/issues/README.md`](../../docs/issues/README.md).
 ### Platform rule (B0 + B1) — current posture
 
 - **B0:** Docker Postgres (+ Compose Redis/API when the issue touches them). Canonical API: `make api-up`.
-- **Auth:** Supabase project owns identity; validate with `make auth-smoke`. Do **not** treat Supabase-hosted PG/pooler as an Auth or epic gate.
+- **Auth:** the API owns identity (HS256 + Google OAuth); validate with `scripts/auth_smoke.sh`. Do **not** treat a hosted-PG pooler as an Auth or epic gate.
 - **B1 pooler (`:6543`):** optional hosted-Postgres connectivity; Alembic must use direct `:5432` (`DATABASE_URL_MIGRATIONS`).
 
 ## Program hierarchy (PPT-031 / PPT-032)

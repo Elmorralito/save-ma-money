@@ -63,4 +63,30 @@ describe("LoginPage (Google-only OAuth)", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/Google sign-in failed/i);
   });
+
+  it("explains when Google sign-in refused to open an existing account", async () => {
+    render(
+      <QueryTestProvider>
+        <MemoryRouter initialEntries={["/login?oauth_error=account_exists"]}>
+          <LoginPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/already exists/i);
+  });
+
+  it("does not echo unknown oauth_error values into the page", async () => {
+    render(
+      <QueryTestProvider>
+        <MemoryRouter initialEntries={["/login?oauth_error=%3Cscript%3Eboom"]}>
+          <LoginPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Google sign-in failed/i);
+    expect(alert).not.toHaveTextContent(/boom/);
+  });
 });

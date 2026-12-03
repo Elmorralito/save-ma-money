@@ -5,7 +5,6 @@ users. It handles data validation, normalization, and serialization for user
 records and ownership-aware tables.
 
 Self-hosted identity uses ``auth_provider='local'`` (password and/or Google OAuth).
-Legacy rows may still store ``auth_provider='supabase'`` until backfilled.
 """
 
 import hashlib
@@ -23,7 +22,7 @@ from papita_txnsmodel.model.users import Users
 from papita_txnsmodel.utils.configutils import DEFAULT_ENCODING
 from papita_txnsmodel.utils.hashutils import PasswordManagerFactory
 
-AuthProvider = Literal["supabase", "local"]
+AuthProvider = Literal["local"]
 
 _PHONE_REGEX = re.compile(r"^\+?[1-9]\d{6,14}$")
 
@@ -36,7 +35,7 @@ class UsersDTO(TableDTO):
         email: Unique email (lowercased).
         password: Plain password for local email auth, Argon2 hash from DB, or ``None``
             for passwordless Google OAuth profiles.
-        auth_provider: ``local`` (self-hosted) or legacy ``supabase`` rows.
+        auth_provider: Identity authority; always ``local`` (self-hosted).
         display_name: Optional human-readable name.
         phone: Optional E.164-style phone number.
         provider_type: Signup channel (``email``, ``google``, or ``github``).
@@ -81,7 +80,7 @@ class UsersDTO(TableDTO):
         """Validate a local password when present.
 
         Args:
-            v: Plain password, existing Argon2 hash, or ``None`` (Supabase Auth).
+            v: Plain password, existing Argon2 hash, or ``None`` (OAuth-only).
 
         Returns:
             The validated password value.
@@ -189,8 +188,6 @@ class UsersDTO(TableDTO):
             )
             if not provider.is_oauth():
                 raise ValueError("Local auth users require a password")
-        if self.auth_provider == "supabase":
-            self.password = None
         return self
 
     @model_serializer()
@@ -198,7 +195,7 @@ class UsersDTO(TableDTO):
         """Serialize the user DTO to a dictionary.
 
         Hashes a plain local password before persistence. Passwordless OAuth and
-        legacy external-IdP rows store ``password=None``.
+        OAuth profiles store ``password=None``.
 
         Returns:
             dict: The serialized user data.

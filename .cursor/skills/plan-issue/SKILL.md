@@ -82,15 +82,15 @@ Cross-cutting OpenAPI sync / docs gates often live on a later sibling (e.g. PPT-
 - **API layer rule:** routers validate auth, map request/response schemas, enforce `owner` / tenant scoping, and **delegate** to `papita_txnsmodel` `*Service` methods. Reject plan tasks that “add business logic in the router.”
 - **Model owns domain:** create/update/query/mark-paid/upcoming-window rules stay in model services/repos; API and web consume them.
 - **Web domain boundary:** presentation, forms, Query keys, BFF session (`papita_sid` / CSRF) — never reimplement `UsersService` or other model methods in JS (see `modules/web/README.md` § Domain boundary).
-- **Auth posture:** Supabase owns identity for real runs; `AUTH_PROVIDER=local` is B0/pytest only. Plans that touch auth should say Bearer vs BFF cookie and align with existing `get_current_owner` patterns — do not invent a new auth stack.
-- **Secrets:** never put credentials, tokens, or private URLs in the plan; name env vars only (e.g. `DATABASE_URL`, `SUPABASE_*`).
+- **Auth posture:** the API owns identity (`AUTH_PROVIDER=local`, HS256 + Google OAuth). Plans that touch auth should say Bearer vs BFF cookie and align with existing `get_current_owner` patterns — do not invent a new auth stack.
+- **Secrets:** never put credentials, tokens, or private URLs in the plan; name env vars only (e.g. `DATABASE_URL`, `GOOGLE_OAUTH_*`).
 
 ### Platform (B0 / B1)
 
 - **B0 (default acceptance):** Docker Postgres (+ Compose API/Redis when the step needs them). Canonical API: `make api-up` / stack: `make api-all`. Domain children validate here unless the issue says otherwise.
 - **Auth smoke:** `make auth-smoke` when the step touches auth; not required for pure CRUD wiring that reuses existing deps.
 - **B1 pooler (`:6543`):** optional hosted Postgres connectivity — **not** an Auth or epic gate. Alembic/migrations use direct `:5432` (`DATABASE_URL_MIGRATIONS`) when migrations are in scope.
-- **Supabase PG/pooler** is not a substitute for B0 acceptance of model/API work.
+- **Hosted PG/pooler** is not a substitute for B0 acceptance of model/API work.
 
 ### Evidence over invention
 

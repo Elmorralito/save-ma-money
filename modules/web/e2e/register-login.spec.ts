@@ -4,7 +4,7 @@ import { assertNoJwtInWebStorage } from "./helpers/auth";
 
 /**
  * Optional live register → login when the IdP allows unconfirmed-free signup
- * (AUTH_PROVIDER=local, or Supabase Confirm email OFF / Admin auto-confirm).
+ * (AUTH_PROVIDER=local).
  *
  * Skipped unless E2E_LIVE_REGISTER=1 — default CI critical path uses seed login
  * (PPT-060 / #125 + PPT-061 / #126).

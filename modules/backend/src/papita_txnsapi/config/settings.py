@@ -29,6 +29,8 @@ from papita_txnsmodel.utils.configutils import configure_logger
 from papita_txnsmodel.utils.enums import FallbackAction
 
 JWT_SECRET_MIN_LENGTH = 32
+# Substrings of the documented example secrets (env examples, Compose defaults, Settings default).
+_PLACEHOLDER_SECRET_MARKERS = ("replace-me", "replace-with", "change-me", "changeme", "local-dev-only")
 JWT_ALGORITHM_ALLOWLIST = frozenset({"HS256"})
 # Secure PPT-044 defaults (overridable via Settings for ops tuning / migration).
 MAX_REPORT_WINDOW_DAYS = 366
@@ -69,6 +71,27 @@ def postgres_engine_kwargs(*, url: str, pool_size: int) -> dict:
     return kwargs
 
 
+def _is_placeholder_secret(value: str) -> bool:
+    """Return True when ``value`` looks like a documented example secret rather than a real one."""
+    lowered = value.strip().lower()
+    return any(marker in lowered for marker in _PLACEHOLDER_SECRET_MARKERS)
+
+
+def _require_production_secrets(jwt_secret_key: str, gmail_token_encryption_key: str | None) -> None:
+    """Reject example secrets and a missing Gmail token key outside DEBUG.
+
+    Raises:
+        ValueError: When either secret is a documented placeholder or the Gmail key is unset.
+    """
+    if _is_placeholder_secret(jwt_secret_key):
+        raise ValueError("JWT_SECRET_KEY is a documented placeholder; set a unique random secret when DEBUG=false")
+    gmail_key = (gmail_token_encryption_key or "").strip()
+    if not gmail_key:
+        raise ValueError("GMAIL_TOKEN_ENCRYPTION_KEY is required when DEBUG=false (independent of JWT_SECRET_KEY)")
+    if _is_placeholder_secret(gmail_key):
+        raise ValueError("GMAIL_TOKEN_ENCRYPTION_KEY is a documented placeholder; set a unique random secret")
+
+
 class Settings(BaseSettings):
     """Runtime configuration loaded from process env and ``environments/$PAPITA_ENV/.env``.
 
@@ -96,6 +119,11 @@ class Settings(BaseSettings):
         AUTH_PROVIDER: ``local`` (API-issued HS256; only supported value).
         GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET: Direct Google PKCE.
         GOOGLE_OAUTH_REDIRECT_URI: Optional fixed OAuth callback URI override.
+        GMAIL_TOKEN_ENCRYPTION_KEY: Dedicated key for sealing Gmail refresh tokens; required when
+            ``DEBUG=false`` so a leaked JWT secret does not also open stored Gmail tokens.
+        PASSWORD_AUTH_ENABLED: Allow ``/auth/register`` and ``/auth/login`` (no email-ownership
+            check). When on, Google sign-in refuses to open existing accounts that have a password.
+        WEB_APP_URL: Browser origin of the SPA for API-side page redirects.
         ALLOWED_ORIGINS: CORS allowed origins list (``*`` only when ``DEBUG=true``).
         ALLOWED_HOSTS: TrustedHost allowlist; required (non-empty) when ``DEBUG=false``.
         DOCS_ENABLED: Expose ``/api/docs``, ``/api/redoc``, and ``/api/openapi.json``.
@@ -158,9 +186,12 @@ class Settings(BaseSettings):
     GMAIL_CLIENT_ID: str | None = None
     GMAIL_CLIENT_SECRET: str | None = None
     GMAIL_TOKEN_ENCRYPTION_KEY: str | None = None
+    # Password signup/login has no email-ownership check; keep it off unless scripts need it.
+    PASSWORD_AUTH_ENABLED: bool = False
     GOOGLE_OAUTH_REDIRECT_URI: str | None = None
-    AUTH_AUTO_CONFIRM_EMAIL: bool | None = None
     ALLOWED_ORIGINS: list[str] = Field(default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"])
+    # Browser origin of the SPA; API-side redirects (e.g. stray /settings hits) point here.
+    WEB_APP_URL: str = "http://localhost:5173"
     ALLOWED_HOSTS: list[str] = Field(default_factory=list)
     FALLBACK_ACTION: FallbackAction = FallbackAction.LOG
 
@@ -265,6 +296,8 @@ class Settings(BaseSettings):
             raise ValueError("ALLOWED_HOSTS must be non-empty when DEBUG=false (TrustedHost)")
         if len(self.JWT_SECRET_KEY.strip()) < JWT_SECRET_MIN_LENGTH:
             raise ValueError(f"JWT_SECRET_KEY must be at least {JWT_SECRET_MIN_LENGTH} characters")
+        if not self.DEBUG:
+            _require_production_secrets(self.JWT_SECRET_KEY, self.GMAIL_TOKEN_ENCRYPTION_KEY)
         if not self.DEBUG and self.LOG_LEVEL == "DEBUG":
             object.__setattr__(self, "LOG_LEVEL", "INFO")
 
@@ -305,17 +338,6 @@ class Settings(BaseSettings):
         if self.AUTH_COOKIE_SECURE is not None:
             return self.AUTH_COOKIE_SECURE
         return not self.DEBUG
-
-    def should_auto_confirm_email(self) -> bool:
-        """Whether Admin Auth may confirm emails for local BFF/password login.
-
-        Returns:
-            Explicit ``AUTH_AUTO_CONFIRM_EMAIL`` when set; otherwise ``True`` only
-            when the active environment is ``local``.
-        """
-        if self.AUTH_AUTO_CONFIRM_EMAIL is not None:
-            return bool(self.AUTH_AUTO_CONFIRM_EMAIL)
-        return active_environment() == "local"
 
 
 @lru_cache()

@@ -9,20 +9,6 @@ const REPORT_ERROR_MESSAGES: Record<string, string> = {
 };
 
 /**
- * Presentation remaps for allowlisted Auth ``detail`` strings (PPT-060 / PPT-068).
- * Prefer ``X-Papita-Error-Code: email_not_confirmed`` when present; resend UX is phase 2.
- */
-const AUTH_DETAIL_MESSAGES: Record<string, string> = {
-  "Email not confirmed":
-    "Confirm your email before signing in. Check your inbox for the confirmation link.",
-};
-
-const AUTH_ERROR_CODE_MESSAGES: Record<string, string> = {
-  email_not_confirmed:
-    "Confirm your email before signing in. Check your inbox for the confirmation link.",
-};
-
-/**
  * User-facing message from a failed API call (422 / X-Papita-Error-Code aware).
  *
  * Does not interpret domain rules — only surfaces server ``detail`` and discovery codes.
@@ -55,10 +41,6 @@ export function formatApiError(error: unknown, fallback = "Request failed"): str
     return `${REPORT_ERROR_MESSAGES[error.code]} [${error.code}]`;
   }
 
-  if (error.code && error.code in AUTH_ERROR_CODE_MESSAGES) {
-    return AUTH_ERROR_CODE_MESSAGES[error.code]!;
-  }
-
   let message = error.message;
   if (error.body !== null && typeof error.body === "object") {
     const detail = (error.body as { detail?: unknown }).detail;
@@ -85,10 +67,6 @@ export function formatApiError(error: unknown, fallback = "Request failed"): str
         message = parts.join("; ");
       }
     }
-  }
-
-  if (message in AUTH_DETAIL_MESSAGES) {
-    message = AUTH_DETAIL_MESSAGES[message]!;
   }
 
   if (error.code) {

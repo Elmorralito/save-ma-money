@@ -107,6 +107,16 @@ class IngestionConnection(BaseSQLModel, table=True):  # type: ignore
             unique=True,
         ),
         Index("ix_ingestion_connections_owner_id", "owner_id"),
+        Index(
+            "ix_ingestion_connections_gmail_hourly",
+            "provider",
+            "flow_name",
+            "owner_id",
+            postgresql_where=text(
+                "active IS TRUE AND deleted_at IS NULL AND enabled IS TRUE "
+                "AND gmail_access_enabled IS TRUE AND gmail_refresh_token_enc IS NOT NULL"
+            ),
+        ),
         {"schema": SCHEMA_NAME},
     )
 

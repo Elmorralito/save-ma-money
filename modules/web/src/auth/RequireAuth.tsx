@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 
+import { SessionRenewal } from "@/auth/SessionRenewal";
 import { bffSessionQueryOptions } from "@/auth/sessionQueries";
 import { Button } from "@/components/ui/button";
 import { formatApiError } from "@/lib/formatApiError";
@@ -56,5 +57,10 @@ export function RequireAuth({ children }: { children: ReactNode }): ReactElement
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      <SessionRenewal />
+      {children}
+    </>
+  );
 }

@@ -1,6 +1,6 @@
 """Allowlisted public Auth / provision error details (PPT-044 / PR-4).
 
-Routers must not echo raw Supabase, GoTrue, or IdP exception text to clients.
+Routers must not echo raw identity-provider (e.g. Google) exception text to clients.
 Map known domain messages through these helpers; everything else becomes a
 generic fallback.
 """
@@ -14,14 +14,12 @@ PUBLIC_AUTH_DETAILS = frozenset(
         "User is inactive or deleted",
         "Auth subject is missing email",
         "Incorrect username or password",
-        "Email not confirmed",
         "Login requires email (OAuth2 username field)",
         "Too many authentication attempts. Try again later.",
-        "Email rate limit exceeded. Wait a few minutes, or use local Admin register.",
         "Authentication request failed",
         "Missing OAuth authorization code",
         "Unsupported OAuth provider",
-        "OAuth SSO requires AUTH_PROVIDER=supabase",
+        "Google OAuth is not configured",
         "Missing OAuth PKCE cookie; restart with GET /auth/oauth/{provider}?follow=true",
         "Missing OAuth provider cookie; restart with GET /auth/oauth/{provider}?follow=true",
     }

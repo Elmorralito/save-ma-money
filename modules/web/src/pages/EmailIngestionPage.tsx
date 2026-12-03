@@ -9,6 +9,7 @@ import {
   FlaskConical,
   Mail,
   Plus,
+  RefreshCw,
   Save,
   ShieldAlert,
   ShieldCheck,
@@ -17,7 +18,7 @@ import {
   Unlink,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -32,8 +33,14 @@ import {
   type EmailParseTestResult,
   type EmailParsingRule,
   type EmailRuleTransactionType,
+  type GmailStatusErrorCode,
 } from "@/api/ingestion";
-import { accountsListQueryOptions, categoriesListQueryOptions } from "@/api/queries";
+import {
+  accountsListQueryOptions,
+  categoriesListQueryOptions,
+  gmailStatusQueryOptions,
+  latestIngestionRunQueryOptions,
+} from "@/api/queries";
 import { queryKeys } from "@/api/queryKeys";
 import { ScopedAIPanel, ScopedAITrigger, useScopedAIToggle } from "@/components/ai/ScopedAICopilot";
 import { ActionIconButton } from "@/components/ui/action-icon-button";
@@ -43,6 +50,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { useLocale } from "@/i18n/LocaleProvider";
 import { formatApiError } from "@/lib/formatApiError";
+import { formatDateTime, formatRelativeTime } from "@/lib/formatDate";
 import { formatMoney } from "@/lib/formatMoney";
 import { cn } from "@/lib/utils";
 
@@ -206,6 +214,227 @@ function createEmptyRule(): EmailParsingRule {
   };
 }
 
+const LAST_SYNC_REFETCH_MS = 60_000;
+const LAST_SYNC_TICK_MS = 30_000;
+
+const RUN_STATUS_STYLES: Record<string, { label: string; className: string }> = {
+  succeeded: {
+    label: "Succeeded",
+    className: "border-emerald-500/30 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300",
+  },
+  started: {
+    label: "Running",
+    className: "border-sky-500/30 bg-sky-500/12 text-sky-800 dark:text-sky-300",
+  },
+  partial: {
+    label: "Partial",
+    className: "border-amber-500/30 bg-amber-500/12 text-amber-800 dark:text-amber-300",
+  },
+  failed: {
+    label: "Failed",
+    className: "border-rose-500/30 bg-rose-500/12 text-rose-800 dark:text-rose-300",
+  },
+};
+
+const GMAIL_STATUS_REFETCH_MS = 120_000;
+
+const GMAIL_STATUS_BADGE_BASE =
+  "inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium";
+const GMAIL_STATUS_TONE = {
+  positive: "border-emerald-500/30 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300",
+  negative: "border-rose-500/30 bg-rose-500/12 text-rose-800 dark:text-rose-300",
+  neutral: "border-border bg-muted text-muted-foreground",
+} as const;
+
+/** Operator-facing fix for each classified Gmail probe failure (raw Google text is never shown). */
+const GMAIL_ERROR_GUIDANCE: Record<GmailStatusErrorCode, string> = {
+  api_disabled: "Gmail API is off for this Google Cloud project. Enable it, then click Re-check.",
+  invalid_grant: "Google revoked or expired this grant. Click Reconnect.",
+  insufficient_scope:
+    "The Gmail permission was not granted. Click Reconnect and keep the Gmail box ticked.",
+  auth_failed: "Google rejected the stored token. Click Reconnect.",
+  token_unreadable: "The stored Gmail token cannot be read. Click Reconnect.",
+  client_not_configured:
+    "The API's Google client does not match this token. Check GOOGLE_OAUTH_CLIENT_ID/SECRET on the API.",
+  network_error: "Papita could not reach Google. Click Re-check.",
+  unknown: "Gmail API returned an unexpected error. See the API logs.",
+};
+
+/**
+ * Live status of Gmail access (saved toggle) and whether the Gmail API accepts the stored token.
+ *
+ * Polls the status endpoint on a slow interval; "Re-check" forces a probe after changing settings.
+ */
+function GmailApiStatusMarker({ locale }: { locale: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  const statusQuery = useQuery({
+    ...gmailStatusQueryOptions(),
+    refetchInterval: GMAIL_STATUS_REFETCH_MS,
+  });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, LAST_SYNC_TICK_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const status = statusQuery.data;
+
+  let apiBadge: { label: string; tone: keyof typeof GMAIL_STATUS_TONE };
+  let detail: ReactNode = null;
+  if (statusQuery.isPending) {
+    apiBadge = { label: "Checking Gmail API…", tone: "neutral" };
+  } else if (statusQuery.isError || !status) {
+    apiBadge = { label: "Status unavailable", tone: "negative" };
+    detail = <span className="text-muted-foreground">Could not reach Papita to check Gmail.</span>;
+  } else if (status.state === "ok") {
+    apiBadge = { label: "Connected to Gmail API", tone: "positive" };
+    detail = status.mailbox_email ? (
+      <span className="text-muted-foreground">{status.mailbox_email}</span>
+    ) : null;
+  } else if (status.state === "error") {
+    apiBadge = { label: "Gmail API error", tone: "negative" };
+    const guidance =
+      status.error_code && status.error_code in GMAIL_ERROR_GUIDANCE
+        ? GMAIL_ERROR_GUIDANCE[status.error_code]
+        : "Gmail API returned an unexpected error. See the API logs.";
+    detail = <span className="text-muted-foreground">{guidance}</span>;
+  } else if (status.state === "disabled") {
+    apiBadge = { label: "Not checked", tone: "neutral" };
+    detail = (
+      <span className="text-muted-foreground">Turn on Allow Gmail access to start polling.</span>
+    );
+  } else {
+    apiBadge = { label: "Not connected", tone: "neutral" };
+    detail = (
+      <span className="text-muted-foreground">Connect Gmail to start reading bank alerts.</span>
+    );
+  }
+
+  const checkedRelative = status ? formatRelativeTime(status.checked_at, locale, now) : null;
+
+  return (
+    <div
+      role="status"
+      aria-label="Gmail API status"
+      className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border pt-3.5 text-xs"
+    >
+      {status ? (
+        <span
+          className={cn(
+            GMAIL_STATUS_BADGE_BASE,
+            status.access_enabled ? GMAIL_STATUS_TONE.positive : GMAIL_STATUS_TONE.neutral,
+          )}
+        >
+          {status.access_enabled ? "Access allowed" : "Access blocked"}
+        </span>
+      ) : null}
+      <span className={cn(GMAIL_STATUS_BADGE_BASE, GMAIL_STATUS_TONE[apiBadge.tone])}>
+        {apiBadge.label}
+      </span>
+      {detail}
+      {checkedRelative ? (
+        <span className="tabular-nums text-muted-foreground">Checked {checkedRelative}</span>
+      ) : null}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-6 px-2 text-[11px]"
+        disabled={statusQuery.isFetching}
+        onClick={() => {
+          void statusQuery.refetch();
+        }}
+      >
+        <RefreshCw aria-hidden="true" className="mr-1 size-3" />
+        Re-check
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Shows when Gmail ingestion last ran for this connection (latest run from the status API).
+ *
+ * Relative wording is re-evaluated on a timer so "12 minutes ago" stays honest without a refetch.
+ */
+function LastSyncMarker({ connectionId, locale }: { connectionId: string; locale: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  const latestRunQuery = useQuery({
+    ...latestIngestionRunQueryOptions({ connection_id: connectionId }),
+    refetchInterval: LAST_SYNC_REFETCH_MS,
+  });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, LAST_SYNC_TICK_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const run = latestRunQuery.data;
+
+  let content: ReactNode;
+  if (latestRunQuery.isPending) {
+    content = <span className="text-muted-foreground">Checking last sync…</span>;
+  } else if (latestRunQuery.isError) {
+    content = <span className="text-muted-foreground">Could not load last sync status.</span>;
+  } else if (!run) {
+    content = (
+      <span className="text-muted-foreground">
+        No sync recorded yet — the first hourly run will show up here.
+      </span>
+    );
+  } else {
+    const ranAt = run.finished_at ?? run.started_at;
+    const elapsedSeconds = Math.max(0, (now - new Date(ranAt).getTime()) / 1000);
+    const relative = elapsedSeconds < 60 ? "just now" : formatRelativeTime(ranAt, "en", now);
+    const status = RUN_STATUS_STYLES[run.status] ?? {
+      label: run.status,
+      className: "border-border bg-muted text-muted-foreground",
+    };
+    const saved = run.created + run.updated + run.reactivated;
+    content = (
+      <>
+        <span className="font-semibold text-foreground">Last sync {relative}</span>
+        <time dateTime={ranAt} className="text-muted-foreground" title={ranAt}>
+          {formatDateTime(ranAt, locale)}
+        </time>
+        <span
+          className={cn(
+            "inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium",
+            status.className,
+          )}
+        >
+          {status.label}
+        </span>
+        <span className="tabular-nums text-muted-foreground">
+          {run.fetched} fetched · {saved} saved
+          {run.failed + run.dead_lettered > 0
+            ? ` · ${String(run.failed + run.dead_lettered)} need attention`
+            : ""}
+        </span>
+      </>
+    );
+  }
+
+  return (
+    <div
+      role="status"
+      aria-label="Last Gmail sync"
+      className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs"
+    >
+      <Clock aria-hidden="true" className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+      {content}
+    </div>
+  );
+}
+
 export type EmailIngestionPageProps = {
   /** When true, renders embedded inside Settings → Integrations without outer page wrapper or duplicate hero header. */
   embedded?: boolean;
@@ -238,8 +467,8 @@ export function EmailIngestionPage({
     return items.find((item) => item.provider === "email") ?? items[0] ?? null;
   }, [connectionsQuery.data]);
 
-  const accounts = accountsQuery.data?.items ?? [];
-  const categories = categoriesQuery.data?.items ?? [];
+  const accounts = useMemo(() => accountsQuery.data?.items ?? [], [accountsQuery.data]);
+  const categories = useMemo(() => categoriesQuery.data?.items ?? [], [categoriesQuery.data]);
 
   const [enabled, setEnabled] = useState(true);
   const [gmailAccessEnabled, setGmailAccessEnabled] = useState(false);
@@ -630,6 +859,17 @@ export function EmailIngestionPage({
         </div>
       ) : null}
 
+      {gmailCallbackStatus === "scope_missing" ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-900 dark:text-amber-200"
+        >
+          Gmail was not authorized: the mailbox permission was left unchecked on Google&apos;s
+          consent screen. Click Connect again and tick the Gmail permission so Papita can read bank
+          alerts.
+        </div>
+      ) : null}
+
       {gmailCallbackStatus === "error" ? (
         <div
           role="alert"
@@ -661,8 +901,14 @@ export function EmailIngestionPage({
               <p className="text-xs text-muted-foreground">
                 {connection?.gmail_connected_email
                   ? `Authorized: ${connection.gmail_connected_email}`
-                  : "Grant gmail.modify scope (encrypted per user)."}
+                  : "Lets Papita read bank-alert emails and label processed ones (gmail.modify, token encrypted per user)."}
               </p>
+              {isGmailConnected && !gmailAccessEnabled ? (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                  Connected, but polling is paused. Turn on &quot;Allow Gmail access&quot; to read
+                  money movements.
+                </p>
+              ) : null}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -670,13 +916,12 @@ export function EmailIngestionPage({
               type="button"
               variant={isGmailConnected ? "outline" : "default"}
               size="sm"
-              disabled={isGmailConnected}
               onClick={() => {
                 window.location.assign(gmailOAuthStartUrl());
               }}
             >
               <ShieldCheck aria-hidden="true" className="mr-1.5 size-4" />
-              {isGmailConnected ? "Connected" : "Connect"}
+              {isGmailConnected ? "Reconnect" : "Connect"}
             </Button>
             {isGmailConnected ? (
               <Button
@@ -743,6 +988,10 @@ export function EmailIngestionPage({
           </label>
         </div>
       </div>
+      <GmailApiStatusMarker locale={locale} />
+      {isGmailConnected && gmailAccessEnabled && connection?.id ? (
+        <LastSyncMarker connectionId={connection.id} locale={locale} />
+      ) : null}
     </section>
   );
 

@@ -60,6 +60,7 @@ export const queryKeys = {
     all: ["papita", "ingestion"] as const,
     latestRun: (filters: Record<string, string | number | boolean | undefined | null>) =>
       ["papita", "ingestion", "latestRun", filters] as const,
+    gmailStatus: () => ["papita", "ingestion", "gmailStatus"] as const,
     runs: (filters: Record<string, string | number | boolean | undefined | null>) =>
       ["papita", "ingestion", "runs", filters] as const,
     connections: (filters: Record<string, string | number | boolean | undefined | null>) =>

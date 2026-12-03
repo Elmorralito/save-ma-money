@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -56,18 +56,22 @@ class GmailSource(BaseIngestorSource):
         settings: GmailSettings | None = None,
         *,
         service: Resource | None = None,
+        on_credentials_refreshed: Callable[[Credentials], None] | None = None,
     ) -> None:
         """Create a Gmail source.
 
         Args:
             settings: Gmail env settings. Loaded from ``GMAIL_*`` when omitted.
             service: Optional pre-built Gmail API resource (unit tests / DI).
+            on_credentials_refreshed: Called after a successful access-token
+                refresh so the caller can persist a rotated refresh token.
         """
         self._settings = settings
         self._service = service
         self._owns_service = service is None
         self._label_id: str | None = None
         self._connected = False
+        self._on_credentials_refreshed = on_credentials_refreshed
 
     @property
     def source_id(self) -> str:
@@ -163,6 +167,8 @@ class GmailSource(BaseIngestorSource):
             if not credentials.refresh_token:
                 raise IngestorConnectionError("Gmail refresh token missing")
             credentials.refresh(Request())
+            if self._on_credentials_refreshed is not None:
+                self._on_credentials_refreshed(credentials)
         return build("gmail", "v1", credentials=credentials, cache_discovery=False)
 
     def _build_credentials(self) -> Credentials:

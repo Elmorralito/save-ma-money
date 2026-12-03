@@ -28,8 +28,8 @@ The API manages personal finance data aligned to the **v3 PostgreSQL schema** (`
 | Base URL (dev)          | `http://localhost:8000/api/v1`                                                                                                                                              |
 | Base URL (prod)         | `https://api.savemamoney.com/api/v1`                                                                                                                                        |
 | OpenAPI (when deployed) | `/api/openapi.json`                                                                                                                                                         |
-| Database                | PostgreSQL only — Docker locally (B0); any hosted Postgres in staging/prod (Supabase PG optional)                                                                           |
-| Auth                    | **Supabase Auth** (PPT-039 / [#49](https://github.com/Elmorralito/save-ma-money/issues/49)); `AUTH_PROVIDER=local` HS256 for B0 tests only                                  |
+| Database                | PostgreSQL only — Docker locally (B0); any hosted Postgres in staging/prod                                                                                                  |
+| Auth                    | **Self-hosted** — email/password + Google OAuth (PKCE), HS256 JWT (`AUTH_PROVIDER=local`)                                                                                   |
 | Design program          | PPT-031 closed ([#28](https://github.com/Elmorralito/save-ma-money/issues/28)); implementation epic [#42](https://github.com/Elmorralito/save-ma-money/issues/42) (PPT-032) |
 
 ### v3 alignment at a glance
@@ -44,8 +44,7 @@ The API manages personal finance data aligned to the **v3 PostgreSQL schema** (`
 | `/reports/*` (except budget-performance) | `ReportService` aggregations over ledger + categories                                                                                                                      | Yes |
 | `/ingestion/*`                           | Read-only connection + run status (PPT-083 / [#177](https://github.com/Elmorralito/save-ma-money/issues/177)); worker/Prefect writes rows                                  | Yes |
 | `/budgets/*`                             | Deferred — v4.1 ([`ARCHITECTURE.md#part-iii--post-mvp-v4-extensions-ppt-031-track-a`](../../docs/design/ARCHITECTURE.md#part-iii--post-mvp-v4-extensions-ppt-031-track-a)) | 501 |
-| `/auth/refresh`, `/auth/logout`          | **Supabase:** implemented (session rotate / sign-out + optional Redis denylist). **Local HS256:** 501                                                                      | —   |
-| `/bff/auth/*`                            | PPT-049 browser BFF: HttpOnly `papita_sid` session cookie; JWTs server-side; CSRF `X-Papita-CSRF`. Coexists with Bearer `/auth/*` (`make auth-smoke`)                      | Yes |
+| `/auth/refresh`, `/auth/logout`          | Stateless HS256 JWTs: refresh **501**; logout clears the HttpOnly cookie (deferred **501** body)                                                                           | —   |
 | `/transactions/{id}/split`               | Deferred — v4 `transaction_splits`                                                                                                                                         | 501 |
 
 **Enum convention:** API JSON uses lowercase slugs (`expense`, `checking`); PostgreSQL stores uppercase enums (`EXPENSE`, `CHECKING`).
@@ -68,7 +67,7 @@ Further mapping: [`docs/design/ARCHITECTURE.md#part-iv--api--model-mapping-ppt-0
 | PPT-036 | [#46](https://github.com/Elmorralito/save-ma-money/issues/46) | Accounts + categories CRUD                                                                                        |
 | PPT-037 | [#47](https://github.com/Elmorralito/save-ma-money/issues/47) | Transactions + movements TRANSFER alias                                                                           |
 | PPT-038 | [#48](https://github.com/Elmorralito/save-ma-money/issues/48) | Reports (spending, cash-flow, trends, export)                                                                     |
-| PPT-039 | [#49](https://github.com/Elmorralito/save-ma-money/issues/49) | Supabase Auth (JWKS); local HS256 = tests                                                                         |
+| PPT-039 | [#49](https://github.com/Elmorralito/save-ma-money/issues/49) | Self-hosted auth (HS256 + Google OAuth PKCE)                                                                      |
 | PPT-040 | [#50](https://github.com/Elmorralito/save-ma-money/issues/50) | Integration tests + B0 CI (Auth-first)                                                                            |
 | PPT-041 | [#51](https://github.com/Elmorralito/save-ma-money/issues/51) | Model hardening (prerequisite)                                                                                    |
 
@@ -76,9 +75,9 @@ Further mapping: [`docs/design/ARCHITECTURE.md#part-iv--api--model-mapping-ppt-0
 | :------------- | :---------------------------------------------------------------------------------------------- |
 | FastAPI app    | `src/papita_txnsapi/main.py` — lifespan, CORS, logging, exception handlers                      |
 | Settings / env | `src/papita_txnsapi/config/settings.py`, `config/environment.py`                                |
-| Auth / JWT     | `core/security.py`, `core/supabase_auth.py` — JWKS (`supabase`) or HS256 (`local`)              |
+| Auth / JWT     | `core/security.py`, `core/auth_provider.py` — self-hosted HS256 (`local`)                       |
 | Health         | `routers/v1/health.py` — `/`, `/ready`, `/live`, `/database`, `/auth`, `/redis`                 |
-| Auth           | `routers/v1/auth.py` — register, login, `/me`, OAuth/SSO, refresh/logout (Supabase)             |
+| Auth           | `routers/v1/auth.py` — register, login, `/me`, Google OAuth PKCE, refresh/logout                |
 | Accounts       | `routers/v1/accounts.py`                                                                        |
 | Categories     | `routers/v1/categories.py`                                                                      |
 | Transactions   | `routers/v1/transactions.py` — bulk; split → 501                                                |
@@ -152,7 +151,7 @@ modules/api/
 └── src/papita_txnsapi/
     ├── main.py                        # create_app, lifespan, ASGI app
     ├── config/                        # settings, environment, logger.yaml
-    ├── core/                          # security, supabase_auth, db/redis health, rate limit
+    ├── core/                          # security, auth_provider, db/redis health, rate limit
     ├── dependencies/                  # auth, pagination, services, tenant, redis
     ├── middleware/                    # request logging
     ├── schemas/                       # auth, accounts, categories, transactions, movements, reports, …
@@ -191,7 +190,7 @@ Routers **must not** embed SQL or duplicate DTO validation. Use model services w
 | FastAPI           | `>=0.135.0,<0.140.0`                                          |
 | Starlette         | `>=1.3.1,<2.0.0`                                              |
 | Pydantic Settings | `>=2.13.1`                                                    |
-| Auth              | Supabase JWKS (`AUTH_PROVIDER=supabase`) or local HS256 tests |
+| Auth              | Self-hosted HS256 (`AUTH_PROVIDER=local`) + Google OAuth PKCE |
 | Uvicorn           | `>=0.41.0`                                                    |
 | Data layer        | `papita-transactions-model` (path dependency)                 |
 
@@ -200,7 +199,7 @@ Routers **must not** embed SQL or duplicate DTO validation. Use model services w
 poetry install
 
 cp environments/local/.env.example environments/local/.env
-# Prefer AUTH_PROVIDER=supabase + SUPABASE_URL (+ ANON_KEY); use AUTH_PROVIDER=local + JWT_SECRET_KEY for B0 pytest only
+# AUTH_PROVIDER=local + JWT_SECRET_KEY; add GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET to enable Google sign-in
 # DATABASE_URL (PostgreSQL URL required)
 export PAPITA_ENV=local
 
@@ -262,29 +261,23 @@ Defer gunicorn + uvicorn worker fleets unless a short ADR justifies them.
 
 ### Optional — hosted Postgres / pooler tips
 
-If you use a transaction pooler (including Supabase PG), copy [`environments/staging/.env.example`](../../environments/staging/.env.example), set `PAPITA_ENV=staging`, and keep migrations on `DATABASE_URL_MIGRATIONS` (`:5432`). See [`environments/README.md`](../../environments/README.md) and the [optional pooler checklist](../../docs/ops/b1-supabase-deploy-checklist.md).
+If you use a transaction pooler, copy [`environments/staging/.env.example`](../../environments/staging/.env.example), set `PAPITA_ENV=staging`, and keep migrations on `DATABASE_URL_MIGRATIONS` (`:5432`). See [`environments/README.md`](../../environments/README.md).
 
 ```bash
 # Migrate on direct URL (never transaction pooler)
 PAPITA_ENV=staging ./bin/bash/alembic.sh upgrade --url "$DATABASE_URL_MIGRATIONS"
-
-# Optional pooler connectivity smoke (not an epic gate after PPT-039 Auth reissue)
-PAPITA_ENV=staging make b1-smoke
 ```
 
 **Engine opts:** API `Settings` pass `pool_pre_ping=True` and `pool_size=DATABASE_POOL_SIZE` into `SQLDatabaseConnector.establish`. On pooler URLs (`:6543` / `pgbouncer=true`), `max_overflow=0`.
 
-Pooler modes: [PPT-031-C §2.2](../../docs/issues/README.md#part-ii--ppt-031-c-supabase--fastapi-decision-31). **MVP Auth** is Supabase Auth — [#49](https://github.com/Elmorralito/save-ma-money/issues/49) / [reissue note](../../docs/issues/README.md#part-iv--ppt-039-supabase-auth-reissue-49).
-
 ### Testing (PPT-040)
 
-**Platform rule (Auth-first):** Supabase owns **users / Auth / tokens only**. Application data lives in Docker Postgres (B0) or any app Postgres URL — **not** Supabase-hosted storage. See [PPT-039 reissue](../../docs/issues/README.md#part-iv--ppt-039-supabase-auth-reissue-49) and epic [#42](https://github.com/Elmorralito/save-ma-money/issues/42).
+**Platform rule:** users, credentials and application data all live in Postgres (Docker B0 or any app Postgres URL).
 
-| Gate                       | How to run                                                                                 | Notes                                                                                                                |
-| :------------------------- | :----------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
-| **B0** (Docker Postgres)   | `export DATABASE_URL=…` then `poetry run pytest modules/api/tests` or `./bin/bash/test.sh` | **Required** in CI (`quality-control.yml`). Uses `AUTH_PROVIDER=local`.                                              |
-| **Supabase Auth** (manual) | Run API with `AUTH_PROVIDER=supabase` + `SUPABASE_*`, then `make auth-smoke`               | Validates JWT → `/auth/me` (+ optional accounts). Not a DB gate.                                                     |
-| Legacy pooler smoke        | `make b1-smoke` / `test_supabase_b1_smoke.py`                                              | **Parked / optional ops only** if someone hosts app PG behind a pooler. Not an epic or PPT-040 acceptance criterion. |
+| Gate                     | How to run                                                                                 | Notes                                                                       |
+| :----------------------- | :----------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- |
+| **B0** (Docker Postgres) | `export DATABASE_URL=…` then `poetry run pytest modules/api/tests` or `./bin/bash/test.sh` | **Required** in CI (`quality-control.yml`). Uses `AUTH_PROVIDER=local`.     |
+| **Auth smoke** (manual)  | Run the API with `AUTH_PROVIDER=local`, then `scripts/auth_smoke.sh`                       | Validates register → login → `/auth/me` (+ optional accounts). Not a DB gate. |
 
 Live-DB suites (skipped without reachable Postgres): `test_auth_tenancy.py`, `test_accounts_categories_live_db.py`, `test_transactions_movements_live_db.py`, `test_reports_live_db.py`. Coverage is collected from `modules/api/src` and `modules/model/src` (Codecov `docs/coverage.xml`).
 
@@ -294,21 +287,13 @@ Live-DB suites (skipped without reachable Postgres): `test_auth_tenancy.py`, `te
 
 ### Authentication
 
-**MVP:** Supabase Auth owns identity; the API verifies access JWTs (JWKS) and maps `sub` → `papita_transactions.users` / tenant `owner`. Prefer the Supabase client SDK for session lifecycle; API register/login are optional pass-through when `SUPABASE_ANON_KEY` is set. Full contract: [`ARCHITECTURE.md` Part VI](../../docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e).
+**MVP:** the API owns identity. Email/password users are stored with Argon2 hashes; Google sign-in uses the OAuth 2.0 authorization-code flow with PKCE (S256) and only accepts accounts with a verified email. Both paths mint an HS256 JWT (`AUTH_PROVIDER=local`, `JWT_SECRET_KEY`) whose `sub` is `users.id`, delivered as a Bearer token (`POST /auth/login`) or as the HttpOnly `papita_access_token` cookie (browser flows). Full contract: [`ARCHITECTURE.md` Part VI](../../docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e).
 
-`AUTH_PROVIDER=local` (HS256 + `JWT_SECRET_KEY`) is for **B0 pytest / CI only**.
+**Google sign-in:** set `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` (optional `GOOGLE_OAUTH_REDIRECT_URI`). Browser flow: `GET /auth/oauth/google?follow=true&return_to=/dashboard` → Google → `GET /auth/oauth/callback` → cookie + 302 to the allowlisted SPA path (failures go to `/login?oauth_error=1`). Without `follow=true` the start route returns the authorize URL as JSON. Unconfigured servers return **503**. Operator setup: [`modules/web/docs/oauth-google-setup.md`](../web/docs/oauth-google-setup.md).
 
-**Local Supabase DX (`AUTH_AUTO_CONFIRM_EMAIL`):** when `PAPITA_ENV=local` (or the env var is explicitly `true`) and `SUPABASE_SERVICE_ROLE_KEY` is set, register prefers Admin `create_user` with `email_confirm=true` (avoids SMTP confirmation emails / 429 rate limits). Login uses `supabase_sign_in_with_optional_auto_confirm`, which Admin-confirms only when Auth shows `email_confirmed_at` null — wrong passwords do not trigger confirm. Prefer turning off **Confirm email** in the Supabase dashboard for local smoke; see `environments/local/.env.example`.
+**Web auth edge cases (PPT-060 / #125):** see [`modules/web/README.md`](../web/README.md#auth-edge-cases).
 
-**Email confirmation product UX (PPT-068 / #139):** staging/prod expect Confirm email ON. Register responses include `email_confirmation_required` when Auth issued no session and auto-confirm is off; BFF register never sets `papita_sid`. Unconfirmed login returns HTTP 401 with detail `Email not confirmed` and `X-Papita-Error-Code: email_not_confirmed`. SPA `/check-email` is the pending screen; `/auth/confirm` is the email-link landing (no JWT storage). Resend: `POST /api/v1/bff/auth/resend-confirmation` and Bearer twin (register rate-limit; soft-success except SMTP/Auth **429**; optional `email_redirect_to` must match `ALLOWED_ORIGINS`).
-
-**`make auth-smoke` when Confirm email is ON:** use a confirmed Supabase fixture user, or `AUTH_PROVIDER=local` (confirm-N/A). Auth-smoke exercises Bearer `/auth/*` only — it does not cover `/check-email` / resend / `/auth/confirm`. Do not enable `AUTH_AUTO_CONFIRM_EMAIL` outside local.
-
-**OAuth IdP email trust:** Google/GitHub via BFF (`GET /api/v1/bff/auth/oauth/*` → `papita_sid`) or Bearer `/auth/oauth/*` are IdP-email-verified; no duplicate confirm gate is required for MVP.
-
-**Web auth edge-case matrix (PPT-060 / #125):** MVP vs deferred (password reset deferred, auth 429 via shared SPA mapper; confirm-email product UX → #139) lives in [`modules/web/README.md`](../web/README.md#supabase-auth-edge-case-matrix-ppt-060--125). Staging/prod: expect Confirm email ON; do not enable `AUTH_AUTO_CONFIRM_EMAIL` outside local.
-
-**Register** — returns **201**, no token; client must log in (or obtain a Supabase session) separately.
+**Register** — returns **201**, no token; client must log in separately.
 
 ```bash
 curl -X POST "$BASE/auth/register" \
@@ -330,7 +315,7 @@ curl -X POST "$BASE/auth/login" \
 curl -X GET "$BASE/accounts" -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
-JWT `sub` maps to `users.id`. With `AUTH_PROVIDER=supabase`, `POST /auth/refresh` and `POST /auth/logout` call Supabase session APIs (logout may also denylist the access JWT when Redis is enabled). With `AUTH_PROVIDER=local`, refresh is **501**; logout is **501** unless Redis denylist is enabled.
+JWT `sub` maps to `users.id`. Tokens are stateless: `POST /auth/refresh` is **501**; `POST /auth/logout` clears the cookie and returns a deferred **501** body.
 
 ### Request conventions
 
@@ -499,22 +484,22 @@ Liveness probe for Kubernetes.
 ## Authentication Endpoints
 
 > **Auth contract:** [`ARCHITECTURE.md` Part VI](../../docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e) (FR-10, FR-11, G5) · [#49](https://github.com/Elmorralito/save-ma-money/issues/49).
-> **Platform:** **Supabase Auth** for access JWTs. Local HS256 = tests only. App DB = Docker / any Postgres (Supabase PG optional).
+> **Platform:** self-hosted HS256 JWTs + Google OAuth PKCE. App DB = Docker / any Postgres.
 
 ### Auth strategy summary
 
-| Topic            | MVP behavior                                                                               |
-| ---------------- | ------------------------------------------------------------------------------------------ |
-| Identity         | Supabase Auth (`AUTH_PROVIDER=supabase`); provision `users` via `ensure_from_auth_subject` |
-| Register         | Prefer client → Supabase; API pass-through → **201** (no token)                            |
-| Login            | Prefer client → Supabase; API OAuth2 form → access (+ refresh) token                       |
-| Login identifier | Form field `username` accepts **email or username**                                        |
-| JWT `sub`        | Auth subject UUID → `users.id` (local mode: `str(users.id)` from HS256 mint)               |
-| Protected routes | `Authorization: Bearer` → JWKS/HS256 verify → `get_current_owner()` → tenant `owner_id`    |
-| Refresh          | Supabase: rotate session. Local: **501**                                                   |
-| Logout           | Supabase: Auth sign-out (+ optional Redis denylist). Local: denylist if Redis else **501** |
+| Topic            | MVP behavior                                                                            |
+| ---------------- | --------------------------------------------------------------------------------------- |
+| Identity         | Local users table; Google profiles provisioned via `ensure_from_auth_subject`           |
+| Register         | `POST /auth/register` → **201** (no token)                                              |
+| Login            | OAuth2 form → access token (+ HttpOnly cookie)                                          |
+| Login identifier | Form field `username` accepts **email or username**                                    |
+| JWT `sub`        | `str(users.id)` from the HS256 mint                                                     |
+| Protected routes | `Authorization: Bearer` or cookie → HS256 verify → `get_current_owner()` → `owner_id`   |
+| Refresh          | **501** (stateless JWT)                                                                 |
+| Logout           | Clears the cookie; deferred **501** body                                                |
 
-**Bootstrap:** FastAPI lifespan calls `UsersService.ensure_password_manager()` (still required for local + provision hashing; NFR-08).
+**Bootstrap:** FastAPI lifespan calls `UsersService.ensure_password_manager()` (required for password hashing; NFR-08).
 
 ### POST /auth/register
 
@@ -594,41 +579,11 @@ password: SecurePass1!
 
 ### POST /auth/refresh
 
-Rotate Supabase Auth access/refresh tokens (`AUTH_PROVIDER=supabase`). Returns **501** when `AUTH_PROVIDER=local`.
-
-**Request body:**
-
-```json
-{
-  "refresh_token": "…"
-}
-```
-
-**Response 200:**
-
-```json
-{
-  "access_token": "eyJ...",
-  "refresh_token": "…",
-  "token_type": "bearer",
-  "expires_in": 3600
-}
-```
+Stateless HS256 JWTs have no refresh-token store: always returns **501** with a deferred body.
 
 ### POST /auth/logout
 
-Supabase: Auth sign-out using refresh token; optional Redis denylist for the access JWT. Local: **204** if Redis denylist is enabled, else **501**. Access token may be in the JSON body or `Authorization: Bearer`.
-
-**Request body (Supabase):**
-
-```json
-{
-  "refresh_token": "…",
-  "access_token": "…"
-}
-```
-
-**Response:** **204 No Content** on success.
+Clears the `papita_access_token` cookie and returns a deferred **501** body (stateless JWTs cannot be revoked server-side).
 
 ---
 
@@ -1633,7 +1588,7 @@ All rows below are **shipped** (child issues closed). Mapping: [`ARCHITECTURE.md
 | Priority | Endpoints                                                                                | Issue                                                                                                                        |
 | -------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | P1       | `GET /health`, `/health/database`, `/health/ready`, `/health/live` (+ `/auth`, `/redis`) | [#45](https://github.com/Elmorralito/save-ma-money/issues/45)                                                                |
-| P2       | `POST /auth/register`, `POST /auth/login`, `/me`, OAuth/SSO; Supabase refresh/logout     | [#44](https://github.com/Elmorralito/save-ma-money/issues/44), [#49](https://github.com/Elmorralito/save-ma-money/issues/49) |
+| P2       | `POST /auth/register`, `POST /auth/login`, `/me`, Google OAuth; refresh/logout (501)     | [#44](https://github.com/Elmorralito/save-ma-money/issues/44), [#49](https://github.com/Elmorralito/save-ma-money/issues/49) |
 | P3       | `/accounts/*` CRUD + balance                                                             | [#46](https://github.com/Elmorralito/save-ma-money/issues/46)                                                                |
 | P4       | `/categories/*`, `/transactions/*`, `/movements/*`                                       | [#46](https://github.com/Elmorralito/save-ma-money/issues/46), [#47](https://github.com/Elmorralito/save-ma-money/issues/47) |
 | P5       | `/reports/spending`, `/reports/cash-flow`, `/reports/trends`, `/reports/export`          | [#48](https://github.com/Elmorralito/save-ma-money/issues/48)                                                                |
@@ -1836,8 +1791,7 @@ may return `X-Cache: HIT|MISS|BYPASS`.
 `Idempotency-Key` (when Redis is enabled) so safe retries replay the original
 201 body without double-inserting.
 
-Logout denylists access tokens in Redis (local + Supabase); protected routes
-reject revoked JWTs until TTL expires.
+Access JWTs are stateless and expire after `JWT_EXPIRATION_TIME_SECONDS`.
 
 ---
 
@@ -1851,10 +1805,7 @@ reject revoked JWTs until TTL expires.
 | [`docs/design/README.md`](../../docs/design/README.md)                                                                                                               | PPT-031 design program index                                                              |
 | [`docs/design/ARCHITECTURE.md#part-iv--api--model-mapping-ppt-031-c-33`](../../docs/design/ARCHITECTURE.md#part-iv--api--model-mapping-ppt-031-c-33)                 | Endpoint → Service → DTO → SQLModel                                                       |
 | [`docs/design/ARCHITECTURE.md#part-v--api-coverage-matrix-ppt-033-43`](../../docs/design/ARCHITECTURE.md#part-v--api-coverage-matrix-ppt-033-43)                     | PPT-033 validation matrix ([#43](https://github.com/Elmorralito/save-ma-money/issues/43)) |
-| [`docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e`](../../docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e)                     | Supabase Auth contract (G5) — SSO, smoke, JWT/tenant rules                                |
-| [`docs/issues/README.md` Part IV](../../docs/issues/README.md#part-iv--ppt-039-supabase-auth-reissue-49)                                                             | Auth-only pivot ([#49](https://github.com/Elmorralito/save-ma-money/issues/49))           |
-| [`docs/issues/README.md` Part II](../../docs/issues/README.md#part-ii--ppt-031-c-supabase--fastapi-decision-31)                                                      | B0/B1/B2/B3 + G7 supersede                                                                |
-| [`docs/ops/b1-supabase-deploy-checklist.md`](../../docs/ops/b1-supabase-deploy-checklist.md)                                                                         | Optional hosted PG / pooler                                                               |
+| [`docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e`](../../docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e)                     | Auth contract (G5) — SSO, smoke, JWT/tenant rules                                         |
 | [`docs/design/ARCHITECTURE.md#part-ii--target-schema-v1v3-ppt-031-a2a4-32`](../../docs/design/ARCHITECTURE.md#part-ii--target-schema-v1v3-ppt-031-a2a4-32)           | v3 DDL and constraints                                                                    |
 | [`docs/design/ARCHITECTURE.md#part-iii--post-mvp-v4-extensions-ppt-031-track-a`](../../docs/design/ARCHITECTURE.md#part-iii--post-mvp-v4-extensions-ppt-031-track-a) | Budgets, splits (post-MVP)                                                                |
 | [`.cursor/AGENTS.md`](../../.cursor/AGENTS.md)                                                                                                                       | Agent ops: routers, test commands, PR checklist                                           |

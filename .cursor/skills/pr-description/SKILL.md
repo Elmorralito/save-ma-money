@@ -61,7 +61,7 @@ credential-like string in diffs, logs, or commit messages as **do not paste**.
 - Personal data (emails/phones) unless already public in the issue and necessary —
   prefer placeholders (`AUTH_SMOKE_EMAIL`, `user@example.local`)
 
-**Do:** name env _variables_ and config knobs only (`SUPABASE_SERVICE_ROLE_KEY` must
+**Do:** name env _variables_ and config knobs only (`GOOGLE_OAUTH_CLIENT_SECRET` must
 be set; never paste its value). Say “configured in local `.env` (not committed)” when
 relevant. Quote commit subjects/bodies only after confirming they contain no secrets.
 If a diff exposes a secret, warn the user to rotate it and scrub history if committed —
