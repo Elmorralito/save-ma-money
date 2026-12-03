@@ -12,7 +12,7 @@ paths = [
   '''(?i)modules/api/README\.md$''',
   '''(?i)modules/ingestors/email/README\.md$''',
   # Fake PKCE verifier fixtures in Auth unit tests (not live secrets).
-  '''(?i)modules/api/tests/test_auth_supabase\.py$''',
+  '''(?i)modules/backend/tests/api/test_oauth_pkce_routes\.py$''',
 ]
 
 regexes = [

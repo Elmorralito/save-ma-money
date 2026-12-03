@@ -2,7 +2,7 @@
 Title: prefer `{semantic}/PPT-{NNN}: [{domain}] {Sentence case}` when a program ID applies
        (see .cursor/rules/gen-custom/github_issue_conventions.mdc). Otherwise Conventional Commits.
 Never paste secrets, tokens, passwords, private keys, or credentialed connection strings.
-Name env *variables* only (e.g. SUPABASE_SERVICE_ROLE_KEY) — never their values.
+Name env *variables* only (e.g. GOOGLE_OAUTH_CLIENT_SECRET) — never their values.
 Base the description on ALL commits + full diff vs the PR base (not tip-only).
 -->
 

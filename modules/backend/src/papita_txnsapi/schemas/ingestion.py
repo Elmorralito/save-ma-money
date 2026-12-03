@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from papita_ingestor_email.gmail_probe import GmailProbeResult
 from papita_txnsapi.schemas.converters import enum_to_api_slug
 from papita_txnsmodel.access.base.dto import TableDTO
 from papita_txnsmodel.access.ingestion.dto import IngestionConnectionDTO, IngestionRunDTO
@@ -265,6 +266,53 @@ class IngestionConnectionUpdateRequest(BaseModel):
             return None
         cleaned = _validate_parsing_rules([item.model_dump(mode="json") for item in value])
         return [EmailParsingRuleSchema.model_validate(item) for item in cleaned]
+
+
+class GmailStatusResponse(BaseModel):
+    """Live Gmail reachability for the owner's connection (no tokens or message content).
+
+    ``state`` is ``ok`` only after the stored token was refreshed and the Gmail API accepted it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["disabled", "not_connected", "ok", "error"]
+    access_enabled: bool
+    error_code: (
+        Literal[
+            "client_not_configured",
+            "token_unreadable",
+            "invalid_grant",
+            "api_disabled",
+            "insufficient_scope",
+            "auth_failed",
+            "network_error",
+            "unknown",
+        ]
+        | None
+    ) = None
+    message: str | None = Field(default=None, max_length=300)
+    mailbox_email: str | None = Field(default=None, max_length=255)
+    checked_at: datetime
+
+    @classmethod
+    def from_probe(cls, result: GmailProbeResult) -> GmailStatusResponse:
+        """Build the API response from a probe result.
+
+        Args:
+            result: Classified outcome from ``probe_gmail_connection``.
+
+        Returns:
+            Allowlisted status payload.
+        """
+        return cls(
+            state=result.state.value,
+            access_enabled=result.access_enabled,
+            error_code=result.error_code.value if result.error_code is not None else None,
+            message=result.message,
+            mailbox_email=result.mailbox_email,
+            checked_at=result.checked_at,
+        )
 
 
 class IngestionRunResponse(BaseModel):

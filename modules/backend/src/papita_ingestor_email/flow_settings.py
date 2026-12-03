@@ -6,7 +6,7 @@ import json
 from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import NoDecode
 
 from papita_ingestor_core.settings.base import BaseIngestorSettings
@@ -58,7 +58,13 @@ class EmailFlowSettings(BaseIngestorSettings):
     email_source_label: str | None = None
     email_query: str | None = None
     orchestrator_enabled: bool = False
-    orchestrator_email_ingest_cron: str = "0 * * * *"
+    orchestrator_email_ingest_cron: str = Field(
+        default="0 * * * *",
+        validation_alias=AliasChoices(
+            "PAPITA_INGESTOR_ORCHESTRATOR_EMAIL_INGEST_CRON",
+            "PAPITA_INGESTOR_ORCHESTRATOR_CRON",
+        ),
+    )
     orchestrator_worker_slots: int = Field(default=1, ge=1, le=8)
 
     @field_validator("email_senders", "email_subjects", mode="before")

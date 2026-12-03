@@ -39,6 +39,15 @@ export function getAccessExpiresAt(): number | null {
   return accessExpiresAt;
 }
 
+/** Record access-token expiry without copying a cookie session JWT into memory. */
+export function noteAccessExpiry(expiresIn: number | null | undefined): void {
+  if (typeof expiresIn === "number" && expiresIn > 0) {
+    accessExpiresAt = Math.floor(Date.now() / 1000) + expiresIn;
+    return;
+  }
+  accessExpiresAt = null;
+}
+
 export function setAuthTokens(input: {
   accessToken: string;
   refreshToken?: string | null;
@@ -63,10 +72,8 @@ export function setUnauthorizedHandler(handler: AuthRedirectHandler | null): voi
   onUnauthorized = handler;
 }
 
-async function tryTokenRefresh(): Promise<boolean> {
-  if (!refreshToken) {
-    return false;
-  }
+/** Renew the HttpOnly session cookie, or the in-memory bearer pair when one exists. */
+export async function renewAccessSession(): Promise<boolean> {
   if (refreshInFlight) {
     return refreshInFlight;
   }
@@ -80,10 +87,9 @@ async function tryTokenRefresh(): Promise<boolean> {
           "Content-Type": "application/json",
           "X-Requested-With": "fetch",
         },
-        body: JSON.stringify({ refresh_token: refreshToken }),
+        body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
       });
       if (!response.ok) {
-        clearAuthTokens();
         return false;
       }
       const body = (await response.json()) as {
@@ -91,16 +97,18 @@ async function tryTokenRefresh(): Promise<boolean> {
         refresh_token?: string | null;
         expires_in?: number | null;
       };
-      if (typeof body.access_token === "string" && body.access_token.length > 0) {
+      if (typeof body.access_token !== "string" || body.access_token.length === 0) {
+        return false;
+      }
+      noteAccessExpiry(body.expires_in ?? 3600);
+      if (accessToken) {
         setAuthTokens({
           accessToken: body.access_token,
           refreshToken: body.refresh_token ?? refreshToken,
           expiresIn: body.expires_in ?? 3600,
         });
-        return true;
       }
-      clearAuthTokens();
-      return false;
+      return true;
     } catch {
       return false;
     } finally {
@@ -108,6 +116,14 @@ async function tryTokenRefresh(): Promise<boolean> {
     }
   })();
   return refreshInFlight;
+}
+
+async function tryTokenRefresh(): Promise<boolean> {
+  const renewed = await renewAccessSession();
+  if (!renewed) {
+    clearAuthTokens();
+  }
+  return renewed;
 }
 
 /**

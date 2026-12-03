@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from papita_txnsmodel.access.base.repository import OwnedTableRepository
+import pandas as pd
+
+from papita_txnsmodel.access.base.repository import BaseRepository, OwnedTableRepository
 from papita_txnsmodel.access.ingestion.dto import (
     IngestionConnectionDTO,
     IngestionDeadLetterDTO,
@@ -86,6 +88,53 @@ class IngestionConnectionRepository(OwnedTableRepository, metaclass=MetaSingleto
             **kwargs,
         )
         return self._dataframe_row_to_dto(frame, IngestionConnectionDTO, **kwargs)
+
+    def list_gmail_enabled(
+        self,
+        *,
+        provider: str = "email",
+        flow_name: str = "papita-email-ingestion",
+        **kwargs,
+    ) -> list[IngestionConnectionDTO]:
+        """Return active Gmail connections the hourly worker may run.
+
+        This scan is cross-tenant. API reads must keep using owner-scoped
+        ``get_records``. Rows need ``enabled``, ``gmail_access_enabled``, and a
+        stored refresh token. Channel filters are applied by the caller.
+
+        Args:
+            provider: Connection provider. Email ingestion uses ``email``.
+            flow_name: Flow identity stored on the connection row.
+            **kwargs: Forwarded to the base query (limit, order, session).
+
+        Returns:
+            Matching connection DTOs, including encrypted refresh tokens for the worker.
+        """
+        if not provider or not flow_name:
+            return []
+        dao = IngestionConnection
+        frame = BaseRepository.get_records(
+            self,
+            dao.provider == provider,
+            dao.flow_name == flow_name,
+            dao.enabled.is_(True),
+            dao.gmail_access_enabled.is_(True),
+            dao.gmail_refresh_token_enc.is_not(None),
+            dao.gmail_refresh_token_enc != "",
+            dto_type=IngestionConnectionDTO,
+            **kwargs,
+        )
+        return _connections_from_frame(frame)
+
+
+def _connections_from_frame(frame: pd.DataFrame) -> list[IngestionConnectionDTO]:
+    """Map a connection query frame to DTOs."""
+    if getattr(frame, "empty", True):
+        return []
+    dao = IngestionConnectionDTO.__dao_type__
+    if len(frame.columns) == 1 and isinstance(frame.iloc[0, 0], dao):
+        return [IngestionConnectionDTO.from_dao(cell) for cell in frame.iloc[:, 0]]
+    return [IngestionConnectionDTO.model_validate(row) for row in frame.to_dict(orient="records")]
 
 
 class IngestionRunRepository(OwnedTableRepository, metaclass=MetaSingleton):

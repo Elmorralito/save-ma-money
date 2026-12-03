@@ -15,8 +15,7 @@ Pure hot index: live pointers + the generated rules-by-trigger table. Keep ≤80
 
 | When you are about to…                                       | Read                                                                         |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| Change auth, register, login, users passwords, or JWT issue  | [supabase-auth-ownership.md](learnings/supabase-auth-ownership.md)           |
-| Change local register/login or `AUTH_AUTO_CONFIRM_EMAIL`     | [local-supabase-email-confirm.md](learnings/local-supabase-email-confirm.md) |
+| Change auth, register, login, Google OAuth, or JWT issue     | [self-hosted-auth-ownership.md](learnings/self-hosted-auth-ownership.md)     |
 | Commit under `modules/api/src`                               | [api-pre-commit-lint.md](learnings/api-pre-commit-lint.md)                   |
 | Commit when `modules/` or `bin/` changed                     | [strata-strict-pairing.md](learnings/strata-strict-pairing.md)               |
 | Parse DataFrames → DTOs with optional int/date columns       | [pandas-optional-int-nan.md](learnings/pandas-optional-int-nan.md)           |

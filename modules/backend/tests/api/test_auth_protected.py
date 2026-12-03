@@ -92,12 +92,12 @@ class TestAuthProtected:
         assert me_response.status_code == 200
         assert me_response.json()["username"] == "johndoe"
 
-        # Logout clears the cookie even in local (501) mode.
+        # Logout revokes the session and clears the cookie.
         logout_response = client.post(
             "/api/v1/auth/logout",
             headers={"Origin": "http://testserver"},
             json={"refresh_token": "local-stateless"},
         )
-        assert logout_response.status_code == 501
+        assert logout_response.status_code == 204
         assert "papita_access_token=" in logout_response.headers.get("set-cookie", "")
         assert "Max-Age=0" in logout_response.headers.get("set-cookie", "")

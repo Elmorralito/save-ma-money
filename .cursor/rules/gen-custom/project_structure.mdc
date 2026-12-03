@@ -86,7 +86,7 @@ modules/web/
 - Secrets live under `environments/<local|staging|production>/` — never under `modules/` or `docker/`.
 - Committed: `environments/<name>/.env.example`. Gitignored: `environments/<name>/.env`.
 - Select with `PAPITA_ENV` (default `local`) or `--env` on `bin/` scripts.
-- Supabase is **Auth-only** for MVP (`AUTH_PROVIDER=supabase`); `AUTH_PROVIDER=local` is B0 pytest only.
+- Auth is self-hosted (`AUTH_PROVIDER=local`): email/password + Google OAuth PKCE issue HS256 JWTs; enable Google with `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`.
 
 ### Repo scripts (`bin/` by language)
 

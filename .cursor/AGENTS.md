@@ -50,7 +50,7 @@ Index also: [`.cursor/README.md`](README.md) · [`.agents/README.md`](../.agents
 | Primary outcome | Auditable PostgreSQL-backed financial data with tested vertical-slice backend (`modules/backend/`) and web client (`modules/web/`) ([#261](https://github.com/Elmorralito/save-ma-money/issues/261))                                                                                                                                                                                                                  |
 | Active packages | `papita-backend` (`modules/backend/` — vertical slices under `modules/backend/domains/{accounts,categories,transactions,reports,ingestion,auth}/`, `modules/backend/core/`, `papita_txnsmodel`, `papita_txnsapi`, `papita_ingestor_core`, `papita_ingestor_email`); `@papita/web` (`modules/web`, pnpm — **no JS domain logic**)                                                                                      |
 | Database        | **PostgreSQL only** ([#31](https://github.com/Elmorralito/save-ma-money/issues/31)). Do not add DuckDB URLs or dialect work.                                                                                                                                                                                                                                                                                        |
-| Auth direction  | **Stateless JWKS Bearer** (PPT-039 / PPT-100): register/login via Supabase Auth (`/api/v1/auth/*`); API verifies JWKS and maps `sub` → `users.id`. Local HS256 is **tests only** (`AUTH_PROVIDER=local`).                                                                                                                                                                                                           |
+| Auth direction  | **Self-hosted stateless HS256 JWT** (`/api/v1/auth/*`): email/password + Google OAuth PKCE; `sub` → `users.id` (`AUTH_PROVIDER=local`).                                                                                                                                                                                                           |
 | Web epic        | PPT-046 / [#112](https://github.com/Elmorralito/save-ma-money/issues/112) — setup SSOT [`modules/web/README.md`](../modules/web/README.md)                                                                                                                                                                                                                                                                          |
 
 ---
@@ -113,8 +113,6 @@ Domain entities in the model layer include **accounts**, **transactions**, **cat
 **Web accounts/categories UI (PPT-052 / #117):** presentation-only screens under `modules/web/src/pages/{Accounts,AccountDetail,Categories}Page.tsx` + `components/{accounts,categories}/`. Forms use Zod + RHF (`src/forms/`, PPT-055 / #120). Global category write 404 → read-only UX.
 
 **Web quality gate (PPT-056 / #121):** Vitest coverage in `web-ci`; Playwright critical path + axe + Lighthouse in `web-e2e.yml` (Compose). `globalSetup` → `make web-e2e-seed` only (PPT-061 / #126). Auth assumptions: PPT-060 / #125 (confirmed seed user). nginx packaging: PPT-057 / #122 (`docker/web/`, `make web-up`); CSP + SPA security headers: PPT-063 / #128 (`web-docker` smoke on `/`).
-
-**Local Supabase email confirm:** `AUTH_AUTO_CONFIRM_EMAIL` (default on for `PAPITA_ENV=local`) + service role → Admin register without SMTP; login auto-confirm only when Auth email is unconfirmed (see `modules/api/README.md` Authentication).
 
 ---
 
@@ -185,7 +183,7 @@ make ingestor-install && make ingestor-lint && make ingestor-test  # PPT-077; in
 /bin/bash .github/scripts/strata_check.sh
 ```
 
-Coverage output: `docs/coverage.xml` from `--cov=modules/{model,api}/src` (Codecov-aligned). B0 CI uses `AUTH_PROVIDER=local` against Docker Postgres. **Supabase is Auth-only** (users/tokens) — validate with `make auth-smoke`; do not treat Supabase PG/pooler as an epic or PPT-040 gate. Pre-commit: [`.pre-commit-config.yaml`](../.pre-commit-config.yaml).
+Coverage output: `docs/coverage.xml` from `--cov=modules/{model,api}/src` (Codecov-aligned). B0 CI uses `AUTH_PROVIDER=local` against Docker Postgres. Validate auth with `scripts/auth_smoke.sh`; do not treat a hosted Postgres/pooler as an epic or PPT-040 gate. Pre-commit: [`.pre-commit-config.yaml`](../.pre-commit-config.yaml).
 
 **Note:** `poetry.lock` is gitignored — CI resolves deps via `poetry install` at run time. Web `pnpm-lock.yaml` **is** committed.
 
@@ -204,13 +202,13 @@ Alembic lives under `modules/model/`. Use the `bin/` wrapper:
 # Explicit URL
 ./bin/bash/alembic.sh upgrade --url "postgresql+psycopg2://user:pass@host:5432/db"
 
-# B1 Supabase: always use the direct migrations URL (never transaction pooler :6543)
+# Hosted Postgres behind a pooler: always use the direct migrations URL (never transaction pooler :6543)
 PAPITA_ENV=staging ./bin/bash/alembic.sh upgrade --url "$DATABASE_URL_MIGRATIONS"
 ```
 
 CI runs upgrade → downgrade → upgrade → `alembic check` when model/migration paths change (`.github/workflows/migration-check.yml`).
 
-B1 staging checklist + smoke: [`docs/design/README.md` § Ops](../docs/design/README.md#optional-b1-hosted-postgres-pooler) (optional hosted PG). **PPT-039 Auth:** [`docs/issues/README.md#part-iv--ppt-039-supabase-auth-reissue-49`](../docs/issues/README.md#part-iv--ppt-039-supabase-auth-reissue-49) ([#49](https://github.com/Elmorralito/save-ma-money/issues/49)); smoke `make auth-smoke`. Env layout: [`environments/README.md`](../environments/README.md). PPT-044: [`ARCHITECTURE.md` Part VIII](../docs/design/ARCHITECTURE.md#part-viii--post-mvp-api-hardening-ppt-044-89). PPT-045: [`ARCHITECTURE.md` Part IX](../docs/design/ARCHITECTURE.md#part-ix--uvicorn-process-packaging-ppt-045-93).
+B1 staging checklist + smoke: [`docs/design/README.md` § Ops](../docs/design/README.md#optional-b1-hosted-postgres-pooler) (optional hosted PG). **Auth:** [#49](https://github.com/Elmorralito/save-ma-money/issues/49); smoke `scripts/auth_smoke.sh`; Google setup [`modules/web/docs/oauth-google-setup.md`](../modules/web/docs/oauth-google-setup.md). Env layout: [`environments/README.md`](../environments/README.md). PPT-044: [`ARCHITECTURE.md` Part VIII](../docs/design/ARCHITECTURE.md#part-viii--post-mvp-api-hardening-ppt-044-89). PPT-045: [`ARCHITECTURE.md` Part IX](../docs/design/ARCHITECTURE.md#part-ix--uvicorn-process-packaging-ppt-045-93).
 
 When editing SQLModel classes, add an Alembic revision under `modules/model/alembic/versions/`.
 
@@ -301,7 +299,7 @@ The API is a **runnable FastAPI app** (`papita_txnsapi.main.create_app`, module-
 | Router prefix            | Module                                | Delegates to                  | Notes                                                                                                                                                                                     |
 | ------------------------ | ------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/health`                | `routers/v1/health.py`                | DB probe + latency            | No auth; includes `/database` communication check ([#45](https://github.com/Elmorralito/save-ma-money/issues/45))                                                                         |
-| `/auth`                  | `routers/v1/auth.py`                  | `UsersService`                | Register, login, `/me`, OAuth/SSO; Supabase refresh/logout ([#44](https://github.com/Elmorralito/save-ma-money/issues/44), [#49](https://github.com/Elmorralito/save-ma-money/issues/49)) |
+| `/auth`                  | `routers/v1/auth.py`                  | `UsersService`                | Register, login, `/me`, Google OAuth; refresh/logout (501, stateless) ([#44](https://github.com/Elmorralito/save-ma-money/issues/44), [#49](https://github.com/Elmorralito/save-ma-money/issues/49)) |
 | `/accounts`              | `routers/v1/accounts.py`              | `AccountsService`             | CRUD, extensions, balance ([#46](https://github.com/Elmorralito/save-ma-money/issues/46))                                                                                                 |
 | `/categories`            | `routers/v1/categories.py`            | `CategoriesService`           | CRUD, hierarchy, global seed read ([#46](https://github.com/Elmorralito/save-ma-money/issues/46))                                                                                         |
 | `/transactions`          | `routers/v1/transactions.py`          | `TransactionsService`         | INCOME/EXPENSE CRUD + bulk; TRANSFER excluded from default list ([#47](https://github.com/Elmorralito/save-ma-money/issues/47))                                                           |
@@ -312,7 +310,7 @@ The API is a **runnable FastAPI app** (`papita_txnsapi.main.create_app`, module-
 
 **Schemas:** `schemas/accounts.py`, `schemas/categories.py`, `schemas/transactions.py`, `schemas/transaction_templates.py`, `schemas/movements.py`, `schemas/reports.py`, `schemas/query_params.py`; enum slugs via `schemas/converters.py`.
 
-**Auth:** Supabase project owns identity (register/login/session). API: `AUTH_PROVIDER=supabase` → JWKS verify + `ensure_from_auth_subject`. Local HS256 is tests only. See learning `supabase-auth-ownership` and [`ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e`](../docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e).
+**Auth:** the API owns identity (register/login, Google OAuth PKCE → `ensure_from_auth_subject`); HS256 JWT via `AUTH_PROVIDER=local`. See learning `self-hosted-auth-ownership` and [`ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e`](../docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e).
 
 **Deferred stubs:** transaction split (501 on `POST /transactions/{id}/split`), `GET /reports/budget-performance`, export `xlsx`/`pdf`.
 

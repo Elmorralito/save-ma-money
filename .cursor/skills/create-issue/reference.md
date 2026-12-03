@@ -20,7 +20,7 @@
 ## Example titles
 
 ```text
-feat/PPT-032: [EPIC][api] FastAPI MVP on v3 model + Supabase Auth
+feat/PPT-032: [EPIC][api] FastAPI MVP on v3 model + PostgreSQL
 ops/PPT-045: [api] Standardize uvicorn packaging in Compose
 fix/PPT-044: [api] Post-MVP API security and operational hardening
 feat/PPT-036: [api] Accounts and categories CRUD (v3 model)

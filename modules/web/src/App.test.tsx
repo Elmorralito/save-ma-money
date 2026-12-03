@@ -22,7 +22,6 @@ vi.mock("@/api/auth", () => ({
   bffLogout: vi.fn(),
   bffRegister: vi.fn(),
   bffRefresh: vi.fn(),
-  bffResendConfirmation: vi.fn(),
   bffOAuthStartUrl: vi.fn(() => "/api/v1/auth/oauth/google"),
 }));
 
