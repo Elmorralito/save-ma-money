@@ -105,6 +105,12 @@ test.describe("critical path", () => {
     // Local Compose may 429 under burst traffic — CI disables API rate limits.
     await page.getByRole("link", { name: "Reports", exact: true }).click();
     await page.getByRole("heading", { name: "Reports" }).waitFor();
+    // The date filters sit in a <details> disclosure that is collapsed by default; open it first.
+    await page
+      .locator("details")
+      .filter({ has: page.locator("#report-start-date") })
+      .locator("summary")
+      .click();
     await page.locator("#report-start-date").fill("2026-01-01");
     await page.locator("#report-end-date").fill(today);
     await page.getByRole("button", { name: "Run report" }).click();
