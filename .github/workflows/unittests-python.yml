@@ -56,6 +56,11 @@ jobs:
           with-groups: development,pre-commit
 
       - name: OpenAPI contract gate
+        # Settings rejects a missing or placeholder secret when DEBUG=false (the CI default), and the
+        # spec export loads Settings. These are CI-only test values, not real secrets.
+        env:
+          JWT_SECRET_KEY: test-jwt-secret-key-minimum-32-characters
+          GMAIL_TOKEN_ENCRYPTION_KEY: test-gmail-token-encryption-key-not-for-prod
         run: ./scripts/export_openapi.sh --check
 
       - name: PostgreSQL migrations gate
