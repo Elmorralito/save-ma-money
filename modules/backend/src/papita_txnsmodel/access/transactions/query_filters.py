@@ -7,10 +7,29 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any
 
-from sqlalchemy import or_
+from sqlalchemy import or_, select
 
-from papita_txnsmodel.model.enums import SettlementStatus, TransactionKind, TransactionStatus
+from papita_txnsmodel.model.categories import Categories
+from papita_txnsmodel.model.enums import CashflowBucket, SettlementStatus, TransactionKind, TransactionStatus
 from papita_txnsmodel.model.transactions import Transactions
+
+
+def balance_adjustment_exclusion_filter() -> Any:
+    """Return a WHERE clause that drops rows whose category is ``NON_OPERATING_ADJUSTMENT``.
+
+    Uncategorized rows (``category_id IS NULL``) are kept explicitly because
+    ``NOT IN`` against a NULL-bearing expression would otherwise drop them.
+
+    Returns:
+        SQLAlchemy boolean expression for ``get_records(*filters)``.
+    """
+    adjustment_category_ids = select(Categories.id).where(
+        Categories.cashflow_bucket == CashflowBucket.NON_OPERATING_ADJUSTMENT
+    )
+    return or_(
+        Transactions.category_id.is_(None),
+        Transactions.category_id.not_in(adjustment_category_ids),
+    )
 
 
 @dataclass(frozen=True)
@@ -30,6 +49,8 @@ class TransactionListFilterSpec:  # pylint: disable=too-many-instance-attributes
     min_amount: float | None = None
     max_amount: float | None = None
     search: str | None = None
+    # Report paths set this so balance corrections never count as spending or cashflow.
+    exclude_balance_adjustments: bool = False
 
 
 def _append_kind_filters(filters: list[Any], spec: TransactionListFilterSpec) -> None:
@@ -106,5 +127,8 @@ def build_transaction_list_filters(spec: TransactionListFilterSpec) -> tuple[Any
 
     _append_amount_filters(filters, spec)
     _append_search_filter(filters, spec)
+
+    if spec.exclude_balance_adjustments:
+        filters.append(balance_adjustment_exclusion_filter())
 
     return tuple(filters)

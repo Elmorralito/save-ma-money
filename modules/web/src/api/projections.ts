@@ -39,6 +39,8 @@ export type LoanAmortizationRequest = {
   extra_lump_sum?: number;
   lump_sum_month?: number;
   method: AmortizationMethod;
+  /** Optional fixed cuota; omit to let the API calculate the French/German base payment. */
+  scheduled_monthly_payment?: number | null;
   currency: string;
 };
 

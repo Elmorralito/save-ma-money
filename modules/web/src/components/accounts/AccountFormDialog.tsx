@@ -118,7 +118,9 @@ export function AccountFormDialog({ open, onOpenChange, mode, account }: Account
         <DialogHeader>
           <DialogTitle>{mode === "create" ? "Create account" : "Edit account"}</DialogTitle>
           <DialogDescription>
-            Payloads follow the OpenAPI account schemas. Balance is read-only from the API.
+            {mode === "create"
+              ? "Name the account and set an optional opening balance. Live balance then comes from your ledger."
+              : "Update account details here. Balance changes only through transactions or Correct balance."}
           </DialogDescription>
         </DialogHeader>
         {open ? (

@@ -154,6 +154,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/accounts/{account_id}/balance-adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adjust Account Balance
+         * @description Correct an account balance by posting one ledger transaction for the difference.
+         *
+         *     Balances are derived from settled transactions, so this does not write a balance column.
+         *     It posts an INCOME (increase) or EXPENSE (decrease) in the ``Balance correction`` categories,
+         *     which report paths exclude from spending and operating cashflow.
+         *
+         *     Args:
+         *         account_id: Account to correct.
+         *         body: Target balance and optional note.
+         *         owner: Authenticated tenant from JWT.
+         *         accounts_service: Tenant-scoped accounts service used for the 404 check.
+         *         adjustment_service: Posts the correcting transaction and refreshes balance views.
+         *         redis: Optional Redis client for cache invalidation.
+         *
+         *     Returns:
+         *         Previous and new balance, the signed adjustment, and the posted transaction when one was needed.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the account is missing or not owned by the tenant; 422 when the
+         *             account is inactive or the target is not a finite number.
+         */
+        post: operations["adjust_account_balance_api_v1_accounts__account_id__balance_adjustments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/chat": {
         parameters: {
             query?: never;
@@ -2139,6 +2178,8 @@ export interface components {
             monthly_insurance?: number | null;
             /** Monthly Payment */
             monthly_payment?: number | null;
+            /** Scheduled Monthly Payment */
+            scheduled_monthly_payment?: number | null;
             /** Monthly Rent Income */
             monthly_rent_income?: number | null;
             /** Occupancy Pct */
@@ -2301,6 +2342,55 @@ export interface components {
          * @enum {string}
          */
         AuthProbeDetail: "local auth healthy" | "local auth active";
+        /**
+         * BalanceAdjustmentCreate
+         * @description Request body for ``POST /accounts/{account_id}/balance-adjustments``.
+         *
+         *     Attributes:
+         *         target_balance: Desired balance in the account's currency. Negative values are
+         *             allowed for liability and credit accounts.
+         *         description: Note stored on the correcting transaction.
+         */
+        BalanceAdjustmentCreate: {
+            /**
+             * Description
+             * @default Balance correction
+             */
+            description: string;
+            /** Target Balance */
+            target_balance: number;
+        };
+        /**
+         * BalanceAdjustmentResponse
+         * @description Result of a balance correction.
+         *
+         *     Attributes:
+         *         account_id: Account whose balance was checked or corrected.
+         *         previous_balance: Balance before the correction.
+         *         target_balance: Balance the caller requested.
+         *         adjustment_amount: Signed change applied; ``0`` when already at target.
+         *         currency: Account currency.
+         *         new_balance: Balance after the correction.
+         *         transaction: Posted correcting transaction, or ``None`` when no change was needed.
+         */
+        BalanceAdjustmentResponse: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Adjustment Amount */
+            adjustment_amount: number;
+            /** Currency */
+            currency: string;
+            /** New Balance */
+            new_balance: number;
+            /** Previous Balance */
+            previous_balance: number;
+            /** Target Balance */
+            target_balance: number;
+            transaction?: components["schemas"]["TransactionResponse"] | null;
+        };
         /**
          * BalanceResponse
          * @description Response for ``GET /accounts/{account_id}/balance``.
@@ -3965,6 +4055,11 @@ export interface components {
             rate_convention: "CO_EA" | "US_APR" | "US_APY" | "MONTHLY_MV";
             /** Remaining Months */
             remaining_months: number;
+            /**
+             * Scheduled Monthly Payment
+             * @description Optional fixed cuota override; when omitted the engine calculates it.
+             */
+            scheduled_monthly_payment?: number | null;
             /** Start Date */
             start_date?: string | null;
         };
@@ -5907,6 +6002,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BalanceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adjust_account_balance_api_v1_accounts__account_id__balance_adjustments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BalanceAdjustmentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceAdjustmentResponse"];
                 };
             };
             /** @description Validation Error */

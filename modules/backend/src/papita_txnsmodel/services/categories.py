@@ -137,6 +137,45 @@ class CategoriesService(BaseService):
         )
         return standardize_dataframe(self.dto_type, records_df, **kwargs)
 
+    def get_tenant_categories_by_name(
+        self,
+        *,
+        owner: UsersDTO,
+        name: str,
+        category_kind: CategoryKind,
+        include_deleted: bool = False,
+        **kwargs,
+    ) -> pd.DataFrame:
+        """Find the tenant-owned category with an exact name and kind.
+
+        Uses explicit SQL filters (not DTO attribute matching) so derived fields such as
+        normalized ``tags`` cannot cause a miss. Matches the ``(owner_id, name, category_kind)``
+        unique constraint, which is why soft-deleted rows can be included.
+
+        Args:
+            owner: Tenant whose own categories are searched (global rows are ignored).
+            name: Exact category name.
+            category_kind: Income or expense kind.
+            include_deleted: Also return soft-deleted rows.
+            **kwargs: Extra repository kwargs.
+
+        Returns:
+            Matching rows (empty when none).
+        """
+        ensured_owner = self._ensure_owner(owner)
+        records_df = self._repository.get_records(
+            Categories.owner_id == ensured_owner.id,
+            Categories.name == name,
+            Categories.category_kind == category_kind,
+            owner=ensured_owner,
+            dto_type=self.dto_type,
+            include_deleted=include_deleted,
+            **kwargs,
+        )
+        if getattr(records_df, "empty", True):
+            return records_df
+        return standardize_dataframe(self.dto_type, records_df, **kwargs)
+
     def _existing_category_owner_id(self, category_id: uuid.UUID, owner: UsersDTO) -> uuid.UUID | None | object:
         """Return owner_id for a visible category row, or ``_MISSING`` when not found."""
         records = self._repository.get_records(

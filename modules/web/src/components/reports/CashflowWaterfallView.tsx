@@ -55,10 +55,6 @@ export function CashflowWaterfallView({ report }: CashflowWaterfallViewProps) {
   const { locale, messages } = useLocale();
   const wt = messages.reports.waterfall;
   const chartAi = useScopedAIToggle();
-  const trendAi = useScopedAIToggle();
-  const bucketsAi = useScopedAIToggle();
-  const reconciliationAi = useScopedAIToggle();
-  const diagnosticsAi = useScopedAIToggle();
   const [expandedBucket, setExpandedBucket] = useState<string | null>(null);
   const [activeStepKey, setActiveStepKey] = useState<string | null>(null);
   const [hoveredMonth, setHoveredMonth] = useState<string | null>(null);
@@ -419,44 +415,8 @@ export function CashflowWaterfallView({ report }: CashflowWaterfallViewProps) {
                   </span>
                 </div>
               ) : null}
-              <ScopedAITrigger
-                open={trendAi.open}
-                panelId={trendAi.panelId}
-                onToggle={trendAi.toggle}
-              />
             </div>
           </div>
-
-          <ScopedAIPanel
-            id={trendAi.panelId}
-            open={trendAi.open}
-            onClose={trendAi.close}
-            module="reports"
-            view="waterfall"
-            control="monthly-trend-table"
-            title={wt.trendTitle}
-            currency={currency}
-            className="mx-4 mt-3"
-            surfaceContext={{
-              currency,
-              fcf_filter: fcfFilter,
-              month_search: monthSearch || null,
-              sort: trendSort,
-              focused_month: activeMonthRow?.month ?? null,
-              rows: visibleMonthlyRows.slice(0, 12),
-            }}
-            suggestedPrompts={
-              locale === "es-CO"
-                ? [
-                    "Explica la tendencia mensual y el mes con menor margen FCF.",
-                    "¿Qué meses muestran picos atípicos de ingreso o gasto operativo?",
-                  ]
-                : [
-                    "Explain the monthly cashflow trend and the weakest FCF month.",
-                    "Which months show abnormal spikes in income or operating outflows?",
-                  ]
-            }
-          />
 
           <div className="flex items-end gap-2 overflow-x-auto px-4 pt-5 pb-3">
             {monthly_series.map((m) => {
@@ -671,51 +631,8 @@ export function CashflowWaterfallView({ report }: CashflowWaterfallViewProps) {
                 ))}
               </div>
             ) : null}
-            <ScopedAITrigger
-              open={bucketsAi.open}
-              panelId={bucketsAi.panelId}
-              onToggle={bucketsAi.toggle}
-            />
           </div>
         </div>
-        <ScopedAIPanel
-          id={bucketsAi.panelId}
-          open={bucketsAi.open}
-          onClose={bucketsAi.close}
-          module="reports"
-          view="waterfall"
-          control="bucket-breakdown-table"
-          title={wt.bucketTitle}
-          currency={currency}
-          className="m-4"
-          surfaceContext={{
-            currency,
-            group_filter: groupFilter,
-            search: bucketSearch || null,
-            sort: bucketSort,
-            expanded_bucket: expandedBucket,
-            rows: visibleBuckets.map((b) => ({
-              bucket: b.bucket,
-              label: wt.bucketLabels[b.bucket.toUpperCase()] ?? b.label,
-              group: b.group,
-              amount: b.amount,
-              share_of_income_pct: b.share_of_income_pct,
-              transaction_count: b.transaction_count,
-              top_categories: (b.top_categories ?? []).slice(0, 4),
-            })),
-          }}
-          suggestedPrompts={
-            locale === "es-CO"
-              ? [
-                  "¿Qué bloque representa mayor salida de efectivo?",
-                  "¿Qué subcategorías explican el bloque más alto?",
-                ]
-              : [
-                  "Which bucket drives the largest share of cash outflow?",
-                  "Summarize the top categories inside my filtered buckets.",
-                ]
-          }
-        />
         {visibleBuckets.length === 0 ? (
           <div className="px-4 py-6 text-center text-xs text-muted-foreground">
             {wt.noMatchingBuckets}
@@ -799,41 +716,7 @@ export function CashflowWaterfallView({ report }: CashflowWaterfallViewProps) {
               <h3 className="font-semibold">{wt.reconciliationTitle}</h3>
               <p className="mt-0.5 text-xs text-muted-foreground">{wt.reconciliationHint}</p>
             </div>
-            <ScopedAITrigger
-              open={reconciliationAi.open}
-              panelId={reconciliationAi.panelId}
-              onToggle={reconciliationAi.toggle}
-            />
           </div>
-          <ScopedAIPanel
-            id={reconciliationAi.panelId}
-            open={reconciliationAi.open}
-            onClose={reconciliationAi.close}
-            module="reports"
-            view="waterfall"
-            control="reconciliation-card"
-            title={wt.reconciliationTitle}
-            currency={currency}
-            className="mt-3"
-            surfaceContext={{
-              currency,
-              non_operating_inflows: waterfall.non_operating_inflows,
-              internal_sweeps_volume: waterfall.internal_sweeps_volume,
-              net_allocated_surplus: waterfall.net_allocated_surplus,
-              net_ledger_cashflow: waterfall.net_ledger_cashflow,
-            }}
-            suggestedPrompts={
-              locale === "es-CO"
-                ? [
-                    "Explica cómo difiere el flujo neto contable del FCF operativo.",
-                    "¿Qué representan las entradas no operativas y traslados internos aquí?",
-                  ]
-                : [
-                    "Explain how net ledger cashflow reconciles against Operating FCF.",
-                    "What are the non-operating inflows and internal sweeps showing?",
-                  ]
-            }
-          />
           <dl className="mt-3 space-y-1.5 text-xs">
             <div className="flex justify-between">
               <dt className="text-muted-foreground">{wt.nonOpInflowsLabel}</dt>
@@ -865,39 +748,7 @@ export function CashflowWaterfallView({ report }: CashflowWaterfallViewProps) {
         <div className="rounded-2xl border border-border bg-card p-4 text-sm">
           <div className="flex items-start justify-between gap-2">
             <h3 className="font-semibold">{wt.diagnosticsTitle}</h3>
-            <ScopedAITrigger
-              open={diagnosticsAi.open}
-              panelId={diagnosticsAi.panelId}
-              onToggle={diagnosticsAi.toggle}
-            />
           </div>
-          <ScopedAIPanel
-            id={diagnosticsAi.panelId}
-            open={diagnosticsAi.open}
-            onClose={diagnosticsAi.close}
-            module="reports"
-            view="waterfall"
-            control="diagnostics-card"
-            title={wt.diagnosticsTitle}
-            currency={currency}
-            className="mt-3"
-            surfaceContext={{
-              currency,
-              in_transit: in_transit,
-              diagnostics,
-            }}
-            suggestedPrompts={
-              locale === "es-CO"
-                ? [
-                    "¿Tengo categorías sin bloque o movimientos por reclasificar?",
-                    "Explica por qué se excluyeron estas transferencias y cargos de tarjeta.",
-                  ]
-                : [
-                    "Do I have unbucketed categories or classification gaps to fix?",
-                    "Explain why these in-transit or credit-card items were excluded.",
-                  ]
-            }
-          />
           <dl className="mt-3 space-y-1.5 text-xs">
             <div className="flex justify-between">
               <dt className="text-muted-foreground">{wt.inTransitExcludedLabel}</dt>

@@ -48,7 +48,7 @@ export function emptyAccountFormState(overrides: Partial<AccountFormState> = {})
     description: "",
     account_kind: "checking",
     ledger_side: "asset",
-    currency: "USD",
+    currency: "COP",
     initial_value: "",
     banking_entity: "",
     banking_account_number: "",
@@ -206,7 +206,7 @@ export function toAccountCreate(state: AccountFormState): AccountCreate {
     description: state.description,
     account_kind: state.account_kind,
     ledger_side: state.ledger_side,
-    currency: state.currency.trim().toUpperCase() || "USD",
+    currency: state.currency.trim().toUpperCase() || "COP",
     fx_rate: 1,
     include_in_balance: true,
     ...buildExtensionBlocks(state),
@@ -224,7 +224,7 @@ export function toAccountUpdate(state: AccountFormState): AccountUpdate {
   // server ``description`` / ``initial_value`` (AccountResponse does not round-trip them).
   const update: AccountUpdate = {
     name: state.name.trim(),
-    currency: state.currency.trim().toUpperCase() || "USD",
+    currency: state.currency.trim().toUpperCase() || "COP",
     is_active: state.is_active,
     ...buildExtensionBlocks(state),
   };

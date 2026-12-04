@@ -1,6 +1,5 @@
 import { Flame, ShieldCheck, Target, TrendingUp, type LucideIcon } from "lucide-react";
 
-import { ScopedAIPanel, ScopedAITrigger, useScopedAIToggle } from "@/components/ai/ScopedAICopilot";
 import { useLocale } from "@/i18n/LocaleProvider";
 import { formatDate } from "@/lib/formatDate";
 import { formatMoney } from "@/lib/formatMoney";
@@ -54,14 +53,16 @@ export function KpiSummaryStrip({
   activeTab,
   onSelectTab,
 }: KpiSummaryStripProps) {
-  const { locale, messages } = useLocale();
+  const { messages } = useLocale();
   const kt = messages.reports.kpi;
-  const kpiAi = useScopedAIToggle();
   const waterfallCurrency = waterfall?.currency ?? currency;
   const varianceCurrency = variance?.currency ?? currency;
   const debtCurrency = debt?.currency ?? currency;
   const wfTone: Tone = waterfall?.waterfall.status_tone ?? "neutral";
-  const varTone: Tone = variance?.summary.status_tone ?? "neutral";
+  const plannedIncomeIsZero = variance !== undefined && variance.summary.planned_income === 0;
+  const varTone: Tone = plannedIncomeIsZero
+    ? "warning"
+    : (variance?.summary.status_tone ?? "neutral");
   const dragTone: Tone =
     debt && debt.summary.active_liability_count > 0
       ? debt.summary.weighted_average_ea_pct >= 18
@@ -83,43 +84,7 @@ export function KpiSummaryStrip({
         <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
           {kt.stripLabel}
         </p>
-        <ScopedAITrigger open={kpiAi.open} panelId={kpiAi.panelId} onToggle={kpiAi.toggle} />
       </div>
-
-      <ScopedAIPanel
-        id={kpiAi.panelId}
-        open={kpiAi.open}
-        onClose={kpiAi.close}
-        module="reports"
-        view="summary"
-        control="kpi-summary-strip"
-        title={kt.stripLabel}
-        currency={currency}
-        surfaceContext={{
-          currency,
-          operating_free_cashflow: waterfall?.waterfall.operating_free_cashflow ?? null,
-          organic_fcf_margin_pct: waterfall?.waterfall.organic_fcf_margin_pct ?? null,
-          debt_service_to_income_pct: waterfall?.waterfall.debt_service_to_income_pct ?? null,
-          net_fcf_variance: variance?.summary.net_fcf_variance ?? null,
-          adherence_pct: variance?.summary.adherence_pct ?? null,
-          reconciliation_flag_count: variance?.summary.reconciliation_flag_count ?? null,
-          monthly_interest_drag: debt?.summary.total_monthly_interest_drag ?? null,
-          weighted_average_ea_pct: debt?.summary.weighted_average_ea_pct ?? null,
-          highest_rate_account: debt?.summary.highest_rate_account_name ?? null,
-          liquid_runway_months: runwayMonths ?? null,
-        }}
-        suggestedPrompts={
-          locale === "es-CO"
-            ? [
-                "Compara estos 4 indicadores e identifica cuál requiere atención prioritaria.",
-                "¿Mi reserva líquida cubre bien mi flujo y deuda actuales?",
-              ]
-            : [
-                "Compare these 4 KPIs and highlight which metric needs priority attention.",
-                "Does my liquid runway comfortably cover current cashflow and debt drag?",
-              ]
-        }
-      />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
@@ -132,7 +97,7 @@ export function KpiSummaryStrip({
           }
           sublabel={
             waterfall
-              ? `${kt.organicMargin} ${waterfall.waterfall.organic_fcf_margin_pct.toFixed(1)}% · ${kt.debtLoad} ${waterfall.waterfall.debt_service_to_income_pct.toFixed(1)}%`
+              ? `${kt.organicMargin} ${waterfall.waterfall.organic_fcf_margin_pct.toFixed(1)}% · ${kt.debtServiceRatio} ${waterfall.waterfall.debt_service_to_income_pct.toFixed(1)}%`
               : kt.loadingWaterfall
           }
           tone={wfTone}
@@ -145,7 +110,9 @@ export function KpiSummaryStrip({
           value={variance ? formatMoney(variance.summary.net_fcf_variance, varianceCurrency) : "—"}
           sublabel={
             variance
-              ? `${kt.adherence} ${variance.summary.adherence_pct.toFixed(1)}% · ${String(variance.summary.reconciliation_flag_count)} ${kt.alertsSuffix}`
+              ? `${kt.adherence} ${variance.summary.adherence_pct.toFixed(1)}% · ${String(variance.summary.reconciliation_flag_count)} ${kt.alertsSuffix}${
+                  plannedIncomeIsZero ? ` · ${kt.plannedIncomeZeroNote}` : ""
+                }`
               : kt.loadingVariance
           }
           tone={varTone}

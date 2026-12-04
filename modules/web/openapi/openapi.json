@@ -954,6 +954,18 @@
             ],
             "title": "Monthly Payment"
           },
+          "scheduled_monthly_payment": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Monthly Payment"
+          },
           "monthly_rent_income": {
             "anyOf": [
               {
@@ -1387,6 +1399,77 @@
         ],
         "title": "AuthProbeDetail",
         "type": "string"
+      },
+      "BalanceAdjustmentCreate": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /accounts/{account_id}/balance-adjustments``.\n\nAttributes:\n    target_balance: Desired balance in the account's currency. Negative values are\n        allowed for liability and credit accounts.\n    description: Note stored on the correcting transaction.",
+        "properties": {
+          "description": {
+            "default": "Balance correction",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "target_balance": {
+            "title": "Target Balance",
+            "type": "number"
+          }
+        },
+        "required": [
+          "target_balance"
+        ],
+        "title": "BalanceAdjustmentCreate",
+        "type": "object"
+      },
+      "BalanceAdjustmentResponse": {
+        "description": "Result of a balance correction.\n\nAttributes:\n    account_id: Account whose balance was checked or corrected.\n    previous_balance: Balance before the correction.\n    target_balance: Balance the caller requested.\n    adjustment_amount: Signed change applied; ``0`` when already at target.\n    currency: Account currency.\n    new_balance: Balance after the correction.\n    transaction: Posted correcting transaction, or ``None`` when no change was needed.",
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "adjustment_amount": {
+            "title": "Adjustment Amount",
+            "type": "number"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "new_balance": {
+            "title": "New Balance",
+            "type": "number"
+          },
+          "previous_balance": {
+            "title": "Previous Balance",
+            "type": "number"
+          },
+          "target_balance": {
+            "title": "Target Balance",
+            "type": "number"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransactionResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "account_id",
+          "previous_balance",
+          "target_balance",
+          "adjustment_amount",
+          "currency",
+          "new_balance"
+        ],
+        "title": "BalanceAdjustmentResponse",
+        "type": "object"
       },
       "BalanceResponse": {
         "description": "Response for ``GET /accounts/{account_id}/balance``.\n\nAttributes:\n    account_id: UUID of the queried account.\n    balance: Ledger or materialized balance amount.\n    currency: Balance currency code.\n    as_of: Timestamp of the last balance activity, when available.",
@@ -4829,6 +4912,19 @@
             "minimum": 1.0,
             "title": "Remaining Months",
             "type": "integer"
+          },
+          "scheduled_monthly_payment": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional fixed cuota override; when omitted the engine calculates it.",
+            "title": "Scheduled Monthly Payment"
           },
           "start_date": {
             "anyOf": [
@@ -8923,6 +9019,65 @@
           }
         ],
         "summary": "Get Account Balance",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/api/v1/accounts/{account_id}/balance-adjustments": {
+      "post": {
+        "description": "Correct an account balance by posting one ledger transaction for the difference.\n\nBalances are derived from settled transactions, so this does not write a balance column.\nIt posts an INCOME (increase) or EXPENSE (decrease) in the ``Balance correction`` categories,\nwhich report paths exclude from spending and operating cashflow.\n\nArgs:\n    account_id: Account to correct.\n    body: Target balance and optional note.\n    owner: Authenticated tenant from JWT.\n    accounts_service: Tenant-scoped accounts service used for the 404 check.\n    adjustment_service: Posts the correcting transaction and refreshes balance views.\n    redis: Optional Redis client for cache invalidation.\n\nReturns:\n    Previous and new balance, the signed adjustment, and the posted transaction when one was needed.\n\nRaises:\n    HTTPException: 404 when the account is missing or not owned by the tenant; 422 when the\n        account is inactive or the target is not a finite number.",
+        "operationId": "adjust_account_balance_api_v1_accounts__account_id__balance_adjustments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BalanceAdjustmentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceAdjustmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Adjust Account Balance",
         "tags": [
           "Accounts"
         ]

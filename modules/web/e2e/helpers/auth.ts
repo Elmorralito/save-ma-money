@@ -6,7 +6,7 @@ import type { E2ESeed } from "../fixtures";
 /**
  * Sign the seed user in through the API so the BFF session cookie lands in the browser context.
  *
- * The SPA login page is Google-only; password sign-in is API-only and needs PASSWORD_AUTH_ENABLED=true
+ * Default SPA login is Google-only. Password UI needs VITE_PASSWORD_AUTH_ENABLED=true matching API PASSWORD_AUTH_ENABLED=true
  * (set by the Web E2E workflow). `page.request` shares cookies with the page, so the app loads authenticated.
  * The error message never includes the password.
  */

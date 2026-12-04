@@ -46,6 +46,33 @@ def test_av_villas_loan_amortization_and_extra_payment_savings() -> None:
     assert res.schedule[-1].closing_balance == 0.0
 
 
+def test_loan_scheduled_monthly_payment_override() -> None:
+    baseline = build_loan_amortization(
+        LoanAmortizationRequest(
+            principal=54_562_218.0,
+            annual_rate_pct=19.0,
+            rate_convention="CO_EA",
+            remaining_months=72,
+            monthly_insurance=41_436.0,
+        )
+    )
+    higher_cuota = baseline.scheduled_monthly_payment + 250_000.0
+    overridden = build_loan_amortization(
+        LoanAmortizationRequest(
+            principal=54_562_218.0,
+            annual_rate_pct=19.0,
+            rate_convention="CO_EA",
+            remaining_months=72,
+            monthly_insurance=41_436.0,
+            scheduled_monthly_payment=higher_cuota,
+        )
+    )
+    assert overridden.scheduled_monthly_payment == pytest.approx(higher_cuota, abs=0.01)
+    assert overridden.payoff_months < baseline.payoff_months
+    assert overridden.total_interest < baseline.total_interest
+    assert overridden.schedule[0].scheduled_payment == pytest.approx(higher_cuota, abs=0.01)
+
+
 def test_credit_card_one_cuota_vs_revolving() -> None:
     one_cuota = build_credit_card_projection(
         CreditCardProjectionRequest(
