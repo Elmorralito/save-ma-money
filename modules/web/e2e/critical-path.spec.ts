@@ -119,13 +119,17 @@ test.describe("critical path", () => {
     });
 
     await page.getByRole("tab", { name: "Spending" }).click();
-    const spending = page.locator('section[aria-label="Spending report"]');
+    const spending = page.locator('section[aria-label="Spending breakdown"]');
     let reportReady = false;
     for (let attempt = 0; attempt < 6; attempt += 1) {
       await page.getByRole("button", { name: "Run report" }).click();
-      await expect(spending.getByRole("heading", { name: "Spending" })).toBeVisible({
-        timeout: 15_000,
-      });
+      // Wait for either the loaded spending total or an error alert; the loop below handles both.
+      await spending
+        .getByText("Total spending")
+        .or(spending.getByRole("alert"))
+        .first()
+        .waitFor({ timeout: 15_000 })
+        .catch(() => undefined);
       if (
         await spending
           .getByText("Total spending")
