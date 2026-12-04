@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeftRight, Eye } from "lucide-react";
+import { Pencil, Scale, ScrollText } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { accountsListQueryOptions } from "@/api/queries";
 import { ScopedAIPanel, ScopedAITrigger, useScopedAIToggle } from "@/components/ai/ScopedAICopilot";
 import { AccountFormDialog } from "@/components/accounts/AccountFormDialog";
+import { AdjustBalanceDialog } from "@/components/accounts/AdjustBalanceDialog";
 import { QueryState } from "@/components/QueryState";
 import {
   SortableTableHead,
@@ -30,8 +31,9 @@ import {
 import { useLocale } from "@/i18n/LocaleProvider";
 import { formatMoney } from "@/lib/formatMoney";
 import { formatSlugLabel } from "@/lib/formatSlugLabel";
+import type { AccountResponse } from "@/types/domain";
 
-type AccountSortKey = "name" | "kind" | "side" | "balance" | "status";
+type AccountSortKey = "name" | "kind" | "balance" | "status";
 
 type AccountFilters = {
   search: string;
@@ -64,6 +66,8 @@ export function AccountsPage() {
   const at = messages.accounts;
   const accountsAi = useScopedAIToggle();
   const [createOpen, setCreateOpen] = useState(false);
+  const [adjustAccount, setAdjustAccount] = useState<AccountResponse | null>(null);
+  const [editAccount, setEditAccount] = useState<AccountResponse | null>(null);
   const [filters, setFilters] = useState<AccountFilters>(EMPTY_FILTERS);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
@@ -109,7 +113,6 @@ export function AccountsPage() {
       sortItems(filteredItems, sort, {
         name: (a) => a.name,
         kind: (a) => a.account_kind,
-        side: (a) => a.ledger_side,
         balance: (a) => a.balance,
         status: (a) => (a.is_active ? 1 : 0),
       }),
@@ -124,6 +127,8 @@ export function AccountsPage() {
 
   const total = hasSearch ? sortedItems.length : (listQuery.data?.total ?? sortedItems.length);
   const hasActiveFilters = Object.values(filters).some((value) => value.trim() !== "");
+  // Uniform "Active" on every row is noise; only surface the column when something differs.
+  const showStatusColumn = displayItems.some((account) => !account.is_active);
 
   const kindLabel = (kind: string) => at.kinds[kind] ?? formatSlugLabel(kind);
   const sideLabel = (side: string) =>
@@ -134,24 +139,24 @@ export function AccountsPage() {
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight text-balance">{at.title}</h1>
-          <p className="text-sm text-muted-foreground text-pretty">{at.subtitle}</p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <p className="text-sm text-muted-foreground text-pretty">{at.subtitle}</p>
+            <ScopedAITrigger
+              open={accountsAi.open}
+              panelId={accountsAi.panelId}
+              onToggle={accountsAi.toggle}
+              compact
+            />
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <ScopedAITrigger
-            open={accountsAi.open}
-            panelId={accountsAi.panelId}
-            onToggle={accountsAi.toggle}
-            compact={false}
-          />
-          <Button
-            type="button"
-            onClick={() => {
-              setCreateOpen(true);
-            }}
-          >
-            {at.newAccount}
-          </Button>
-        </div>
+        <Button
+          type="button"
+          onClick={() => {
+            setCreateOpen(true);
+          }}
+        >
+          {at.newAccount}
+        </Button>
       </header>
 
       <ScopedAIPanel
@@ -307,16 +312,8 @@ export function AccountsPage() {
                   }}
                 />
                 <SortableTableHead
-                  label={at.colKind}
+                  label={at.colType}
                   sortKey="kind"
-                  sort={sort}
-                  onSort={(key) => {
-                    setSort((prev) => toggleSort(prev, key));
-                  }}
-                />
-                <SortableTableHead
-                  label={at.colSide}
-                  sortKey="side"
                   sort={sort}
                   onSort={(key) => {
                     setSort((prev) => toggleSort(prev, key));
@@ -331,14 +328,16 @@ export function AccountsPage() {
                     setSort((prev) => toggleSort(prev, key, "desc"));
                   }}
                 />
-                <SortableTableHead
-                  label={at.colStatus}
-                  sortKey="status"
-                  sort={sort}
-                  onSort={(key) => {
-                    setSort((prev) => toggleSort(prev, key, "desc"));
-                  }}
-                />
+                {showStatusColumn ? (
+                  <SortableTableHead
+                    label={at.colStatus}
+                    sortKey="status"
+                    sort={sort}
+                    onSort={(key) => {
+                      setSort((prev) => toggleSort(prev, key, "desc"));
+                    }}
+                  />
+                ) : null}
                 <TableHead className="text-right">{at.colActions}</TableHead>
               </TableRow>
             </TableHeader>
@@ -353,39 +352,52 @@ export function AccountsPage() {
                       {account.name}
                     </Link>
                   </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {kindLabel(account.account_kind)}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {sideLabel(account.ledger_side)}
-                  </TableCell>
-                  <TableCell className="text-right font-medium tabular-nums">
-                    {formatMoney(account.balance, account.currency)}
-                  </TableCell>
                   <TableCell>
-                    <span
-                      className={
-                        account.is_active
-                          ? "inline-flex rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-medium text-success"
-                          : "inline-flex rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
-                      }
-                    >
-                      {account.is_active ? at.active : at.inactive}
-                    </span>
+                    <div className="text-foreground">{kindLabel(account.account_kind)}</div>
+                    <div className="text-xs text-muted-foreground">{sideLabel(account.ledger_side)}</div>
                   </TableCell>
+                  <TableCell className="text-right">
+                    <div className="flex items-center justify-end gap-2">
+                      <span className="font-medium tabular-nums">
+                        {formatMoney(account.balance, account.currency, locale)}
+                      </span>
+                      <span className="inline-flex rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground">
+                        {account.currency}
+                      </span>
+                    </div>
+                  </TableCell>
+                  {showStatusColumn ? (
+                    <TableCell>
+                      {account.is_active ? null : (
+                        <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                          {at.inactive}
+                        </span>
+                      )}
+                    </TableCell>
+                  ) : null}
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1.5">
                       <ActionIconButton
-                        icon={Eye}
-                        label={at.viewDetails}
+                        icon={Pencil}
+                        label={at.editAccount}
                         tone="sky"
-                        to={`/accounts/${account.id}`}
+                        onClick={() => {
+                          setEditAccount(account);
+                        }}
                       />
                       <ActionIconButton
-                        icon={ArrowLeftRight}
+                        icon={ScrollText}
                         label={at.viewTransactions}
                         tone="emerald"
                         to={`/transactions?search=${encodeURIComponent(account.name)}`}
+                      />
+                      <ActionIconButton
+                        icon={Scale}
+                        label={at.correctBalance}
+                        tone="amber"
+                        onClick={() => {
+                          setAdjustAccount(account);
+                        }}
                       />
                     </div>
                   </TableCell>
@@ -408,6 +420,21 @@ export function AccountsPage() {
       </QueryState>
 
       <AccountFormDialog open={createOpen} onOpenChange={setCreateOpen} mode="create" />
+      <AccountFormDialog
+        open={editAccount !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditAccount(null);
+        }}
+        mode="edit"
+        account={editAccount}
+      />
+      <AdjustBalanceDialog
+        open={adjustAccount !== null}
+        onOpenChange={(open) => {
+          if (!open) setAdjustAccount(null);
+        }}
+        account={adjustAccount}
+      />
     </div>
   );
 }

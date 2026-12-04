@@ -190,10 +190,22 @@ describe("ProjectionsPage", () => {
       }
     };
 
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Monthly cuota/i)).toBeInTheDocument();
+    });
+    // Preview effect may call computeLoanProjection to hydrate the calculated cuota default.
+    await waitFor(() => {
+      expect(projectionsApi.computeLoanProjection).toHaveBeenCalled();
+    });
     exerciseActiveTabControls();
     await user.click(screen.getByRole("button", { name: /Run projection/i }));
     await waitFor(() => {
-      expect(projectionsApi.computeLoanProjection).toHaveBeenCalledTimes(1);
+      expect(projectionsApi.computeLoanProjection).toHaveBeenCalledWith(
+        expect.objectContaining({
+          principal: expect.any(Number),
+          scheduled_monthly_payment: expect.any(Number),
+        }),
+      );
     });
     await user.click(screen.getByRole("button", { name: /Save assumptions/i }));
     await waitFor(() => {

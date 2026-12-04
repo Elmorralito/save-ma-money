@@ -3,6 +3,8 @@ import type {
   AccountCreate,
   AccountResponse,
   AccountUpdate,
+  BalanceAdjustmentCreate,
+  BalanceAdjustmentResponse,
   PaginatedAccounts,
 } from "@/types/domain";
 
@@ -89,4 +91,22 @@ export async function deleteAccount(accountId: string, signal?: AbortSignal): Pr
     method: "DELETE",
     signal,
   });
+}
+
+/** ``POST /api/v1/accounts/{account_id}/balance-adjustments`` — post a correction to reach a target balance. */
+export async function adjustAccountBalance(
+  accountId: string,
+  body: BalanceAdjustmentCreate,
+  signal?: AbortSignal,
+): Promise<BalanceAdjustmentResponse> {
+  const result = await apiFetch<BalanceAdjustmentResponse>(
+    `${ACCOUNTS_PATH}/${accountId}/balance-adjustments`,
+    {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+  return result.data;
 }

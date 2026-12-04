@@ -11,6 +11,7 @@ Routes:
     ``PUT /accounts/{account_id}`` — update account and optional extension row.
     ``DELETE /accounts/{account_id}`` — soft-delete tenant-owned account.
     ``GET /accounts/{account_id}/balance`` — balance from ``account_balances`` MV.
+    ``POST /accounts/{account_id}/balance-adjustments`` — post one correcting transaction to reach a target balance.
 
 Tenant scoping:
     Every handler passes ``owner`` to service methods so queries and mutations are
@@ -42,7 +43,7 @@ from papita_txnsapi.dependencies.auth import get_current_owner
 from papita_txnsapi.dependencies.pagination import PaginationParams, get_pagination
 from papita_txnsapi.dependencies.rate_limit import enforce_tenant_api_rate_limit
 from papita_txnsapi.dependencies.redis import get_optional_redis
-from papita_txnsapi.dependencies.services import get_accounts_service
+from papita_txnsapi.dependencies.services import get_accounts_service, get_balance_adjustment_service
 from papita_txnsapi.schemas.accounts import (
     AccountCreate,
     AccountResponse,
@@ -52,11 +53,17 @@ from papita_txnsapi.schemas.accounts import (
     balances_by_account_id,
     effective_account_balance,
 )
+from papita_txnsapi.schemas.balance_adjustments import (
+    BalanceAdjustmentCreate,
+    BalanceAdjustmentResponse,
+)
 from papita_txnsapi.schemas.common import PaginatedResponse
 from papita_txnsapi.schemas.converters import parse_account_kind, parse_ledger_side
+from papita_txnsapi.schemas.transactions import TransactionResponse
 from papita_txnsmodel.access.accounts.dto import AccountsDTO
 from papita_txnsmodel.access.users.dto import UsersDTO
 from papita_txnsmodel.services.accounts import AccountsService
+from papita_txnsmodel.services.balance_adjustments import BalanceAdjustmentService
 
 router = APIRouter(
     prefix="/accounts",
@@ -384,6 +391,71 @@ def delete_account(
         raise _account_not_found()
     accounts_service.delete(obj=AccountsDTO.model_construct(id=account_id), owner=owner)
     _invalidate_account_caches(redis, owner)
+
+
+@router.post(
+    "/{account_id}/balance-adjustments",
+    response_model=BalanceAdjustmentResponse,
+    status_code=status.HTTP_200_OK,
+)
+def adjust_account_balance(
+    account_id: uuid.UUID,
+    body: BalanceAdjustmentCreate,
+    owner: Annotated[UsersDTO, Depends(get_current_owner)],
+    accounts_service: Annotated[AccountsService, Depends(get_accounts_service)],
+    adjustment_service: Annotated[BalanceAdjustmentService, Depends(get_balance_adjustment_service)],
+    redis: Annotated[Redis | None, Depends(get_optional_redis)],
+) -> BalanceAdjustmentResponse:
+    """Correct an account balance by posting one ledger transaction for the difference.
+
+    Balances are derived from settled transactions, so this does not write a balance column.
+    It posts an INCOME (increase) or EXPENSE (decrease) in the ``Balance correction`` categories,
+    which report paths exclude from spending and operating cashflow.
+
+    Args:
+        account_id: Account to correct.
+        body: Target balance and optional note.
+        owner: Authenticated tenant from JWT.
+        accounts_service: Tenant-scoped accounts service used for the 404 check.
+        adjustment_service: Posts the correcting transaction and refreshes balance views.
+        redis: Optional Redis client for cache invalidation.
+
+    Returns:
+        Previous and new balance, the signed adjustment, and the posted transaction when one was needed.
+
+    Raises:
+        HTTPException: 404 when the account is missing or not owned by the tenant; 422 when the
+            account is inactive or the target is not a finite number.
+    """
+    if accounts_service.get(obj=account_id, owner=owner) is None:
+        raise _account_not_found()
+    try:
+        result = adjustment_service.adjust_to_target(
+            owner=owner,
+            account_id=account_id,
+            target_balance=body.target_balance,
+            description=body.description,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    if result.transaction is not None:
+        bump_cache_versions(
+            redis,
+            _require_uuid(owner.id),
+            CacheNamespace.ACCOUNTS,
+            CacheNamespace.REPORTS,
+            CacheNamespace.TRANSACTIONS,
+        )
+    return BalanceAdjustmentResponse(
+        account_id=result.account_id,
+        previous_balance=result.previous_balance,
+        target_balance=result.target_balance,
+        adjustment_amount=result.adjustment_amount,
+        currency=result.currency,
+        new_balance=result.new_balance,
+        transaction=TransactionResponse.from_dto(result.transaction) if result.transaction is not None else None,
+    )
 
 
 @router.get("/{account_id}/balance", response_model=BalanceResponse)

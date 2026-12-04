@@ -54,9 +54,9 @@ describe("AccountDetailPage", () => {
       expect(screen.getByRole("heading", { name: "Checking" })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Remove" }));
     const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await user.click(within(dialog).getByRole("button", { name: "Remove from list" }));
 
     await waitFor(() => {
       expect(accountsApi.deleteAccount).toHaveBeenCalledWith(accountId);

@@ -25,7 +25,7 @@ describe("accountFormState", () => {
       description: "",
       account_kind: "checking",
       ledger_side: "asset",
-      currency: "USD",
+      currency: "COP",
       fx_rate: 1,
       include_in_balance: true,
       initial_value: 100,

@@ -79,6 +79,11 @@ class LoanAmortizationRequest(BaseModel):
     extra_lump_sum: float = Field(default=0.0, ge=0)
     lump_sum_month: int = Field(default=1, ge=1, le=480)
     method: AmortizationMethod = "french_fixed"
+    scheduled_monthly_payment: float | None = Field(
+        default=None,
+        gt=0,
+        description="Optional fixed cuota override; when omitted the engine calculates it.",
+    )
     currency: str = Field(default="COP", min_length=3, max_length=3)
     start_date: date | None = None
 
@@ -114,6 +119,25 @@ class LoanAmortizationResponse(BaseModel):
     schedule: list[LoanAmortizationRow]
 
 
+def _calculate_base_payment(
+    *,
+    principal: float,
+    monthly_rate: float,
+    remaining_months: int,
+    method: AmortizationMethod,
+    scheduled_payment_override: float | None = None,
+) -> float:
+    """Return the fixed cuota (French) or fixed principal (German), honoring an optional override."""
+    if scheduled_payment_override is not None and scheduled_payment_override > 0:
+        return scheduled_payment_override
+    if method == "french_fixed":
+        if monthly_rate == 0:
+            return principal / remaining_months
+        factor = (1.0 + monthly_rate) ** remaining_months
+        return principal * (monthly_rate * factor) / (factor - 1.0)
+    return principal / remaining_months
+
+
 def _simulate_loan(
     *,
     principal: float,
@@ -125,15 +149,20 @@ def _simulate_loan(
     lump_sum_month: int,
     method: AmortizationMethod,
     anchor: date,
+    scheduled_payment_override: float | None = None,
 ) -> tuple[float, list[LoanAmortizationRow]]:
-    if method == "french_fixed":
-        if monthly_rate == 0:
-            base_payment = principal / remaining_months
-        else:
-            factor = (1.0 + monthly_rate) ** remaining_months
-            base_payment = principal * (monthly_rate * factor) / (factor - 1.0)
-    else:
-        base_payment = principal / remaining_months
+    base_payment = _calculate_base_payment(
+        principal=principal,
+        monthly_rate=monthly_rate,
+        remaining_months=remaining_months,
+        method=method,
+        scheduled_payment_override=scheduled_payment_override,
+    )
+    # When the user overrides the cuota, treat it as a fixed total payment (French-style split)
+    # even if the selected method is German constant principal.
+    payment_method: AmortizationMethod = (
+        "french_fixed" if scheduled_payment_override is not None and scheduled_payment_override > 0 else method
+    )
 
     balance = principal
     cum_interest = 0.0
@@ -144,7 +173,7 @@ def _simulate_loan(
             break
         opening = balance
         interest = opening * monthly_rate
-        if method == "french_fixed":
+        if payment_method == "french_fixed":
             sched_principal = max(0.0, base_payment - interest)
             sched_payment = base_payment
         else:
@@ -190,6 +219,7 @@ def build_loan_amortization(req: LoanAmortizationRequest) -> LoanAmortizationRes
     anchor = req.start_date or date.today()
     monthly_rate = annual_to_monthly_rate(req.annual_rate_pct, req.rate_convention)
     eff_ea = monthly_to_effective_annual_pct(monthly_rate)
+    cuota_override = req.scheduled_monthly_payment
 
     first_sched, rows = _simulate_loan(
         principal=req.principal,
@@ -201,6 +231,7 @@ def build_loan_amortization(req: LoanAmortizationRequest) -> LoanAmortizationRes
         lump_sum_month=req.lump_sum_month,
         method=req.method,
         anchor=anchor,
+        scheduled_payment_override=cuota_override,
     )
 
     if req.extra_monthly_payment > 0 or req.extra_lump_sum > 0:
@@ -214,6 +245,7 @@ def build_loan_amortization(req: LoanAmortizationRequest) -> LoanAmortizationRes
             lump_sum_month=1,
             method=req.method,
             anchor=anchor,
+            scheduled_payment_override=cuota_override,
         )
         base_interest = sum(r.interest_paid for r in base_rows)
         base_months = len(base_rows)

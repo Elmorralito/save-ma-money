@@ -7,6 +7,7 @@ import { deleteAccount } from "@/api/accounts";
 import { accountDetailQueryOptions } from "@/api/queries";
 import { queryKeys } from "@/api/queryKeys";
 import { AccountFormDialog } from "@/components/accounts/AccountFormDialog";
+import { AdjustBalanceDialog } from "@/components/accounts/AdjustBalanceDialog";
 import { QueryState } from "@/components/QueryState";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +27,7 @@ export function AccountDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [editOpen, setEditOpen] = useState(false);
+  const [adjustOpen, setAdjustOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const detailQuery = useQuery(accountDetailQueryOptions(accountId));
@@ -37,7 +39,7 @@ export function AccountDetailPage() {
       await queryClient.invalidateQueries({ queryKey: queryKeys.accounts.lists() });
       await queryClient.removeQueries({ queryKey: queryKeys.accounts.detail(accountId) });
       await queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
-      toast.success("Account deleted");
+      toast.success("Account removed from your list");
       await navigate("/accounts");
     },
     onError: (err: unknown) => {
@@ -71,7 +73,7 @@ export function AccountDetailPage() {
       >
         {account ? (
           <div className="space-y-4">
-            <dl className="grid gap-4 rounded-xl border border-border bg-card p-5 shadow-xs sm:grid-cols-2 lg:grid-cols-4">
+            <dl className="grid gap-4 rounded-xl border border-border bg-card p-5 shadow-xs sm:grid-cols-3">
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   Balance
@@ -79,13 +81,15 @@ export function AccountDetailPage() {
                 <dd className="mt-1 text-xl font-semibold tabular-nums">
                   {formatMoney(account.balance, account.currency)}
                 </dd>
+                <dd className="mt-0.5 text-xs text-muted-foreground">{account.currency}</dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Kind / side
+                  Type
                 </dt>
                 <dd className="mt-1 text-sm font-medium">
-                  {formatSlugLabel(account.account_kind)} · {formatSlugLabel(account.ledger_side)}
+                  {formatSlugLabel(account.account_kind)} ·{" "}
+                  {account.ledger_side === "liability" ? "Debt" : "Asset"}
                 </dd>
               </div>
               <div>
@@ -104,12 +108,6 @@ export function AccountDetailPage() {
                   </span>
                 </dd>
               </div>
-              <div>
-                <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Currency
-                </dt>
-                <dd className="mt-1 text-sm font-medium">{account.currency}</dd>
-              </div>
             </dl>
 
             {account.banking_details ? (
@@ -125,8 +123,14 @@ export function AccountDetailPage() {
             ) : null}
 
             <div className="flex flex-wrap gap-2">
+              <Button asChild>
+                <Link to={`/transactions?search=${encodeURIComponent(account.name)}`}>
+                  View transactions
+                </Link>
+              </Button>
               <Button
                 type="button"
+                variant="outline"
                 onClick={() => {
                   setEditOpen(true);
                 }}
@@ -135,12 +139,21 @@ export function AccountDetailPage() {
               </Button>
               <Button
                 type="button"
+                variant="outline"
+                onClick={() => {
+                  setAdjustOpen(true);
+                }}
+              >
+                Correct balance
+              </Button>
+              <Button
+                type="button"
                 variant="destructive"
                 onClick={() => {
                   setDeleteOpen(true);
                 }}
               >
-                Delete
+                Remove
               </Button>
             </div>
           </div>
@@ -148,13 +161,15 @@ export function AccountDetailPage() {
       </QueryState>
 
       <AccountFormDialog open={editOpen} onOpenChange={setEditOpen} mode="edit" account={account} />
+      <AdjustBalanceDialog open={adjustOpen} onOpenChange={setAdjustOpen} account={account ?? null} />
 
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Delete account?</DialogTitle>
+            <DialogTitle>Remove {account?.name ?? "this account"}?</DialogTitle>
             <DialogDescription>
-              Soft-deletes the account via the API. This cannot be undone from the UI.
+              Hides the account from your lists. Ledger history is kept. You cannot restore it from
+              this screen.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -175,7 +190,7 @@ export function AccountDetailPage() {
                 deleteMutation.mutate();
               }}
             >
-              {deleteMutation.isPending ? "Deleting…" : "Delete"}
+              {deleteMutation.isPending ? "Removing…" : "Remove from list"}
             </Button>
           </DialogFooter>
         </DialogContent>

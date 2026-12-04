@@ -385,6 +385,7 @@ describe("ReportsPage", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Start date")).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
 
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2024-01-01" } });
     fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-01-01" } });
@@ -393,6 +394,46 @@ describe("ReportsPage", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(/at most 90 days/i);
     });
     expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+  });
+
+  it("collapses filters by default and flags unapplied changes", async () => {
+    mockHappyPath();
+
+    render(
+      <QueryTestProvider>
+        <MemoryRouter>
+          <ReportsPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    const toggle = await screen.findByRole("button", { name: /^Filters/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Run report" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/client-contract/i)).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "COP" } });
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("report-filters-dirty")).toBeInTheDocument();
+  });
+
+  it("hides date controls on the Debt tab and explains the snapshot", async () => {
+    mockHappyPath();
+
+    render(
+      <QueryTestProvider>
+        <MemoryRouter initialEntries={["/reports?tab=debt"]}>
+          <ReportsPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Filters/ }));
+    expect(screen.queryByLabelText("Start date")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("End date")).not.toBeInTheDocument();
+    expect(screen.getByTestId("debt-snapshot-note")).toHaveTextContent(/current snapshot/i);
   });
 
   it("surfaces report_account_not_found with a clear message", async () => {
