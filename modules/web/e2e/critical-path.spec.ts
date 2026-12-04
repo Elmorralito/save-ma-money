@@ -156,7 +156,8 @@ test.describe("critical path", () => {
     }
     expect(reportReady, "Spending report did not load after retries").toBe(true);
     // API spending breakdown keys categories by id (name resolution is presentation-follow-on).
-    await expect(spending.getByText(seed.categoryIds.expense)).toBeVisible();
+    // The category id appears in more than one breakdown cell; checking the first match is enough here.
+    await expect(spending.getByText(seed.categoryIds.expense).first()).toBeVisible();
     await expect(spending.getByText("Total spending")).toBeVisible();
     await expect(spending.getByText(expenseDesc)).toHaveCount(0); // aggregates only
     await expect(spending.locator("tbody tr").first()).toBeVisible();
