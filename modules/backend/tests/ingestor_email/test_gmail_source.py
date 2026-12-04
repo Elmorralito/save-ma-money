@@ -245,3 +245,22 @@ def test_build_credentials_prefers_token_file(tmp_path, monkeypatch: pytest.Monk
 
     assert loaded["path"] == str(token_path)
     assert source.health_check() is True
+
+
+def test_connect_reports_refreshed_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Access-token refresh notifies the caller so a rotated refresh token can be stored."""
+    seen: list[str] = []
+    source = GmailSource(settings=_settings(), on_credentials_refreshed=lambda creds: seen.append(creds.refresh_token))
+    credentials = MagicMock()
+    credentials.valid = False
+    credentials.refresh_token = "rotated-refresh"
+    monkeypatch.setattr(source, "_build_credentials", lambda: credentials)
+    monkeypatch.setattr(
+        "papita_ingestor_email.sources.gmail.build",
+        lambda *args, **kwargs: _mock_service(labels=[{"id": "Label_9", "name": "PAPITA_PROCESSED"}]),
+    )
+
+    source.connect()
+
+    credentials.refresh.assert_called_once()
+    assert seen == ["rotated-refresh"]

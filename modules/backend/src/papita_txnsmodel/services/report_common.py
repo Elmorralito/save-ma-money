@@ -202,6 +202,10 @@ def classify_transaction_bucket(
     cat_id = as_uuid(txn.category_id)
     category = categories_by_id.get(cat_id) if cat_id else None
 
+    # Balance corrections are not operating activity; route them to the internal bucket that waterfall skips.
+    if category is not None and category.cashflow_bucket == CashflowBucket.NON_OPERATING_ADJUSTMENT:
+        return ClassificationResult(bucket=INTERNAL_BUCKET)
+
     if txn.transaction_kind == TransactionKind.TRANSFER:
         return _classify_transfer(txn, accounts_by_id, category, cc_details_by_id)
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDate, formatDateTime } from "@/lib/formatDate";
+import { formatDate, formatDateTime, formatRelativeTime } from "@/lib/formatDate";
 
 describe("formatDate", () => {
   it("formats a valid ISO date with Intl", () => {
@@ -29,5 +29,24 @@ describe("formatDateTime", () => {
 
   it("returns empty string for invalid non-string values", () => {
     expect(formatDateTime(Number.NaN)).toBe("");
+  });
+});
+
+describe("formatRelativeTime", () => {
+  const now = Date.parse("2026-12-03T19:00:00.000Z");
+
+  it("formats minutes, hours and days in the past", () => {
+    expect(formatRelativeTime("2026-12-03T18:48:00.000Z", "en-US", now)).toBe("12 minutes ago");
+    expect(formatRelativeTime("2026-12-03T16:00:00.000Z", "en-US", now)).toBe("3 hours ago");
+    expect(formatRelativeTime("2026-12-01T19:00:00.000Z", "en-US", now)).toBe("2 days ago");
+  });
+
+  it("uses the locale's 'now' wording under one minute and clamps future values", () => {
+    expect(formatRelativeTime("2026-12-03T18:59:40.000Z", "en-US", now)).toBe("now");
+    expect(formatRelativeTime("2026-12-03T19:00:30.000Z", "en-US", now)).toBe("now");
+  });
+
+  it("returns the original string for invalid dates", () => {
+    expect(formatRelativeTime("not-a-date", "en-US", now)).toBe("not-a-date");
   });
 });

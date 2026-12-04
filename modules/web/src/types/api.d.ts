@@ -154,6 +154,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/accounts/{account_id}/balance-adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adjust Account Balance
+         * @description Correct an account balance by posting one ledger transaction for the difference.
+         *
+         *     Balances are derived from settled transactions, so this does not write a balance column.
+         *     It posts an INCOME (increase) or EXPENSE (decrease) in the ``Balance correction`` categories,
+         *     which report paths exclude from spending and operating cashflow.
+         *
+         *     Args:
+         *         account_id: Account to correct.
+         *         body: Target balance and optional note.
+         *         owner: Authenticated tenant from JWT.
+         *         accounts_service: Tenant-scoped accounts service used for the 404 check.
+         *         adjustment_service: Posts the correcting transaction and refreshes balance views.
+         *         redis: Optional Redis client for cache invalidation.
+         *
+         *     Returns:
+         *         Previous and new balance, the signed adjustment, and the posted transaction when one was needed.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the account is missing or not owned by the tenant; 422 when the
+         *             account is inactive or the target is not a finite number.
+         */
+        post: operations["adjust_account_balance_api_v1_accounts__account_id__balance_adjustments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/chat": {
         parameters: {
             query?: never;
@@ -289,7 +328,10 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description Clear the access-token cookie and return deferred status for stateless JWTs.
+         * @description Revoke the current session server-side and clear the access-token cookie.
+         *
+         *     The session id stays revoked until its absolute cap, so a copied token can no longer
+         *     call the API or be renewed. Always answers 204 so logout is idempotent.
          */
         post: operations["logout_api_v1_auth_logout_post"];
         delete?: never;
@@ -343,6 +385,10 @@ export interface paths {
         /**
          * Oauth Callback Get
          * @description Browser redirect target for direct Google OAuth PKCE.
+         *
+         *     On success sets the HttpOnly access-token cookie and redirects to the
+         *     allowlisted SPA path; failures redirect to ``/login?oauth_error=1`` (or
+         *     ``account_exists`` when an existing password account is not linked).
          */
         get: operations["oauth_callback_get_api_v1_auth_oauth_callback_get"];
         put?: never;
@@ -366,7 +412,11 @@ export interface paths {
         };
         /**
          * Start Oauth
-         * @description Start direct local Google OAuth (PKCE).
+         * @description Start direct Google OAuth (PKCE).
+         *
+         *     With ``follow=true`` the browser is redirected to Google and the PKCE flow
+         *     handle is stored in a short-lived HttpOnly cookie; otherwise the authorize
+         *     URL is returned as JSON.
          */
         get: operations["start_oauth_api_v1_auth_oauth__provider__get"];
         put?: never;
@@ -388,7 +438,12 @@ export interface paths {
         put?: never;
         /**
          * Refresh Token
-         * @description Self-hosted HS256 JWTs do not use an external refresh-token store.
+         * @description Reissue the access JWT while the absolute session cap is still in the future.
+         *
+         *     The current access token is read from the ``Authorization`` bearer header or
+         *     the HttpOnly session cookie. ``body.refresh_token`` is accepted for older
+         *     clients and is not a second credential. An elapsed access ``exp`` still
+         *     renews until ``session_exp``.
          */
         post: operations["refresh_token_api_v1_auth_refresh_post"];
         delete?: never;
@@ -411,29 +466,6 @@ export interface paths {
          * @description Register a new self-hosted user via ``UsersService``.
          */
         post: operations["register_user_api_v1_auth_register_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/resend-confirmation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Resend Confirmation
-         * @description Soft-success resend confirmation stub for self-hosted local auth.
-         *
-         *     Always returns 204 (including unknown emails). Rate-limited with the
-         *     register bucket for anti-enumeration parity with older clients.
-         */
-        post: operations["resend_confirmation_api_v1_auth_resend_confirmation_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -945,6 +977,36 @@ export interface paths {
          * @description Start per-user incremental Gmail OAuth flow (``gmail.modify`` scope).
          */
         get: operations["start_gmail_oauth_api_v1_ingestion_gmail_oauth_start_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/gmail/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Gmail Status
+         * @description Check live whether Gmail access is allowed and the Gmail API accepts the owner's token.
+         *
+         *     Read-only: refreshes the stored token and calls Gmail's profile endpoint. Does not read or
+         *     label messages and does not write to the database.
+         *
+         *     Args:
+         *         owner: Authenticated tenant from JWT.
+         *         connection_service: Injected connection service.
+         *
+         *     Returns:
+         *         Probe outcome with an actionable error code when the check fails.
+         */
+        get: operations["get_gmail_status_api_v1_ingestion_gmail_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2116,6 +2178,8 @@ export interface components {
             monthly_insurance?: number | null;
             /** Monthly Payment */
             monthly_payment?: number | null;
+            /** Scheduled Monthly Payment */
+            scheduled_monthly_payment?: number | null;
             /** Monthly Rent Income */
             monthly_rent_income?: number | null;
             /** Occupancy Pct */
@@ -2278,6 +2342,55 @@ export interface components {
          * @enum {string}
          */
         AuthProbeDetail: "local auth healthy" | "local auth active";
+        /**
+         * BalanceAdjustmentCreate
+         * @description Request body for ``POST /accounts/{account_id}/balance-adjustments``.
+         *
+         *     Attributes:
+         *         target_balance: Desired balance in the account's currency. Negative values are
+         *             allowed for liability and credit accounts.
+         *         description: Note stored on the correcting transaction.
+         */
+        BalanceAdjustmentCreate: {
+            /**
+             * Description
+             * @default Balance correction
+             */
+            description: string;
+            /** Target Balance */
+            target_balance: number;
+        };
+        /**
+         * BalanceAdjustmentResponse
+         * @description Result of a balance correction.
+         *
+         *     Attributes:
+         *         account_id: Account whose balance was checked or corrected.
+         *         previous_balance: Balance before the correction.
+         *         target_balance: Balance the caller requested.
+         *         adjustment_amount: Signed change applied; ``0`` when already at target.
+         *         currency: Account currency.
+         *         new_balance: Balance after the correction.
+         *         transaction: Posted correcting transaction, or ``None`` when no change was needed.
+         */
+        BalanceAdjustmentResponse: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Adjustment Amount */
+            adjustment_amount: number;
+            /** Currency */
+            currency: string;
+            /** New Balance */
+            new_balance: number;
+            /** Previous Balance */
+            previous_balance: number;
+            /** Target Balance */
+            target_balance: number;
+            transaction?: components["schemas"]["TransactionResponse"] | null;
+        };
         /**
          * BalanceResponse
          * @description Response for ``GET /accounts/{account_id}/balance``.
@@ -3306,6 +3419,32 @@ export interface components {
             /** Q */
             q: string;
         };
+        /**
+         * GmailStatusResponse
+         * @description Live Gmail reachability for the owner's connection (no tokens or message content).
+         *
+         *     ``state`` is ``ok`` only after the stored token was refreshed and the Gmail API accepted it.
+         */
+        GmailStatusResponse: {
+            /** Access Enabled */
+            access_enabled: boolean;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Error Code */
+            error_code?: ("client_not_configured" | "token_unreadable" | "invalid_grant" | "api_disabled" | "insufficient_scope" | "auth_failed" | "network_error" | "unknown") | null;
+            /** Mailbox Email */
+            mailbox_email?: string | null;
+            /** Message */
+            message?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "disabled" | "not_connected" | "ok" | "error";
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -3916,6 +4055,11 @@ export interface components {
             rate_convention: "CO_EA" | "US_APR" | "US_APY" | "MONTHLY_MV";
             /** Remaining Months */
             remaining_months: number;
+            /**
+             * Scheduled Monthly Payment
+             * @description Optional fixed cuota override; when omitted the engine calculates it.
+             */
+            scheduled_monthly_payment?: number | null;
             /** Start Date */
             start_date?: string | null;
         };
@@ -4583,16 +4727,17 @@ export interface components {
         RedisProbeDetail: "api-redis link healthy" | "redis disabled" | "redis client unavailable" | "probe failed";
         /**
          * RefreshRequest
-         * @description JSON body for ``POST /auth/refresh`` (deferred under self-hosted HS256).
+         * @description Optional JSON body for ``POST /auth/refresh``.
          *
-         *     Self-hosted local mode returns 501 (no external refresh-token store).
+         *     Renewal uses the current access JWT (bearer header or session cookie). The
+         *     body field is ignored and kept so older clients can still post it.
          *
          *     Attributes:
-         *         refresh_token: Opaque refresh token from a prior session (unused locally).
+         *         refresh_token: Unused legacy field. Not accepted as a credential.
          */
         RefreshRequest: {
             /** Refresh Token */
-            refresh_token: string;
+            refresh_token?: string | null;
         };
         /**
          * RegisterRequest
@@ -4639,9 +4784,9 @@ export interface components {
             /**
              * Auth Provider
              * @default local
-             * @enum {string}
+             * @constant
              */
-            auth_provider: "local" | "supabase";
+            auth_provider: "local";
             /**
              * Created At
              * Format: date-time
@@ -4683,20 +4828,6 @@ export interface components {
              * Format: date
              */
             start_date: string;
-        };
-        /**
-         * ResendConfirmationRequest
-         * @description JSON body for ``POST /auth/resend-confirmation`` and BFF twin (PPT-068).
-         *
-         *     Attributes:
-         *         email: Address that may still need signup confirmation.
-         *         email_redirect_to: Optional same-origin confirm landing URL (allowlisted).
-         */
-        ResendConfirmationRequest: {
-            /** Email */
-            email: string;
-            /** Email Redirect To */
-            email_redirect_to?: string | null;
         };
         /**
          * SpendingBreakdownItem
@@ -5429,7 +5560,7 @@ export interface components {
          *
          *     Never includes password or other secrets. ``provider`` is the signup channel
          *     (email/Google/GitHub); ``auth_provider`` is the credential store label
-         *     (``local``, or legacy ``supabase``).
+         *     (always ``local``).
          *
          *     Attributes:
          *         id: Tenant user id (JWT ``sub``).
@@ -5438,16 +5569,16 @@ export interface components {
          *         display_name: Optional human-readable name.
          *         phone: Optional phone from profile.
          *         provider: Signup / identity channel (``ProviderType``).
-         *         auth_provider: Credential store label (``local`` or legacy ``supabase``).
+         *         auth_provider: Credential store label (always ``local``).
          *         created_at: Row creation timestamp (required on the DTO).
          */
         UserResponse: {
             /**
              * Auth Provider
              * @default local
-             * @enum {string}
+             * @constant
              */
-            auth_provider: "local" | "supabase";
+            auth_provider: "local";
             /**
              * Created At
              * Format: date-time
@@ -5884,6 +6015,41 @@ export interface operations {
             };
         };
     };
+    adjust_account_balance_api_v1_accounts__account_id__balance_adjustments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BalanceAdjustmentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceAdjustmentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ai_chat_api_v1_ai_chat_post: {
         parameters: {
             query?: never;
@@ -6133,7 +6299,6 @@ export interface operations {
                 code?: string | null;
                 state?: string | null;
                 error?: string | null;
-                error_description?: string | null;
             };
             header?: never;
             path?: never;
@@ -6197,7 +6362,6 @@ export interface operations {
     start_oauth_api_v1_auth_oauth__provider__get: {
         parameters: {
             query?: {
-                redirect_to?: string | null;
                 follow?: boolean;
                 return_to?: string;
             };
@@ -6236,9 +6400,9 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["RefreshRequest"];
+                "application/json": components["schemas"]["RefreshRequest"] | null;
             };
         };
         responses: {
@@ -6283,37 +6447,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RegisterResponse"];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    resend_confirmation_api_v1_auth_resend_confirmation_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ResendConfirmationRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -6941,6 +7074,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    get_gmail_status_api_v1_ingestion_gmail_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GmailStatusResponse"];
                 };
             };
         };

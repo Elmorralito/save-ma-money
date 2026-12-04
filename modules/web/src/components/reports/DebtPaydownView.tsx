@@ -50,7 +50,6 @@ export function DebtPaydownView({
 }: DebtPaydownViewProps) {
   const { locale } = useLocale();
   const liabilitiesAi = useScopedAIToggle();
-  const scheduleAi = useScopedAIToggle();
   const [showAllMonths, setShowAllMonths] = useState(false);
   const [liabilitySearch, setLiabilitySearch] = useState("");
   const [liabilitySort, setLiabilitySort] = useState<SortState<LiabilitySortKey>>({
@@ -402,45 +401,8 @@ export function DebtPaydownView({
                         : `Show all ${String(filteredTrajectory.length)} months`}
                     </Button>
                   ) : null}
-                  <ScopedAITrigger
-                    open={scheduleAi.open}
-                    panelId={scheduleAi.panelId}
-                    onToggle={scheduleAi.toggle}
-                  />
                 </div>
               </div>
-              <ScopedAIPanel
-                id={scheduleAi.panelId}
-                open={scheduleAi.open}
-                onClose={scheduleAi.close}
-                module="reports"
-                view="debt"
-                control="payoff-schedule-table"
-                title="Simulated Monthly Payoff Schedule"
-                currency={simulation.currency}
-                className="m-3"
-                surfaceContext={{
-                  currency: simulation.currency,
-                  months_saved: simulation.months_saved,
-                  total_interest_saved: simulation.total_interest_saved,
-                  accelerated_payoff_date: simulation.accelerated_payoff_date ?? null,
-                  search: scheduleSearch || null,
-                  events_only: eventsOnly,
-                  sort: scheduleSort,
-                  sample_months: visibleTrajectory.slice(0, 10),
-                }}
-                suggestedPrompts={
-                  locale === "es-CO"
-                    ? [
-                        "Resume cuándo quedan saldadas las deudas y cuánto interés se ahorra.",
-                        "¿Qué hitos clave aparecen en este calendario simulado?",
-                      ]
-                    : [
-                        "Summarize payoff milestones and total interest saved under this schedule.",
-                        "Highlight the biggest inflection months in this accelerated plan.",
-                      ]
-                }
-              />
               {visibleTrajectory.length === 0 ? (
                 <div className="px-4 py-6 text-center text-xs text-muted-foreground">
                   No payoff months match this filter.

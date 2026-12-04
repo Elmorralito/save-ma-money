@@ -9,8 +9,13 @@ import { QueryTestProvider } from "@/test/queryWrapper";
 
 vi.mock("@/api/auth", () => ({
   getBffSession: vi.fn(),
+  bffLogin: vi.fn(),
   bffOAuthStartUrl: (provider: string, returnTo = "/dashboard") =>
     `/api/v1/auth/oauth/${provider}?follow=true&return_to=${encodeURIComponent(returnTo)}`,
+}));
+
+vi.mock("@/auth/passwordAuthUi", () => ({
+  isPasswordAuthUiEnabled: vi.fn(() => false),
 }));
 
 afterEach(() => {
@@ -19,7 +24,9 @@ afterEach(() => {
 });
 
 describe("LoginPage (Google-only OAuth)", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    const { isPasswordAuthUiEnabled } = await import("@/auth/passwordAuthUi");
+    vi.mocked(isPasswordAuthUiEnabled).mockReturnValue(false);
     vi.mocked(authApi.getBffSession).mockResolvedValue({
       authenticated: false,
       user: null,
@@ -29,7 +36,7 @@ describe("LoginPage (Google-only OAuth)", () => {
     });
   });
 
-  it("offers only Google OAuth sign-in without password form or GitHub", async () => {
+  it("offers Google OAuth without password form when password UI is off", async () => {
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
 
@@ -46,8 +53,10 @@ describe("LoginPage (Google-only OAuth)", () => {
     expect(assign).toHaveBeenCalledWith(
       "/api/v1/auth/oauth/google?follow=true&return_to=%2Fdashboard",
     );
+    expect(screen.getByRole("button", { name: /Redirecting to Google/i })).toBeDisabled();
     expect(screen.queryByRole("button", { name: /Continue with GitHub/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+    expect(screen.getByText(/Google account is required/i)).toBeInTheDocument();
 
     vi.unstubAllGlobals();
   });
@@ -61,6 +70,76 @@ describe("LoginPage (Google-only OAuth)", () => {
       </QueryTestProvider>,
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Google sign-in failed/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Google sign-in didn’t finish/i);
+  });
+
+  it("explains when Google sign-in refused to open an existing account", async () => {
+    render(
+      <QueryTestProvider>
+        <MemoryRouter initialEntries={["/login?oauth_error=account_exists"]}>
+          <LoginPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/password account/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/isn’t available on this server/i);
+  });
+
+  it("does not echo unknown oauth_error values into the page", async () => {
+    render(
+      <QueryTestProvider>
+        <MemoryRouter initialEntries={["/login?oauth_error=%3Cscript%3Eboom"]}>
+          <LoginPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Google sign-in didn’t finish/i);
+    expect(alert).not.toHaveTextContent(/boom/);
+  });
+
+  it("shows checking session while the session query is pending", () => {
+    vi.mocked(authApi.getBffSession).mockImplementation(() => new Promise(() => undefined));
+
+    render(
+      <QueryTestProvider>
+        <MemoryRouter>
+          <LoginPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    expect(screen.getByText(/Checking session/i)).toBeInTheDocument();
+  });
+});
+
+describe("LoginPage (password UI enabled)", () => {
+  beforeEach(async () => {
+    const { isPasswordAuthUiEnabled } = await import("@/auth/passwordAuthUi");
+    vi.mocked(isPasswordAuthUiEnabled).mockReturnValue(true);
+    vi.mocked(authApi.getBffSession).mockResolvedValue({
+      authenticated: false,
+      user: null,
+      csrf_token: null,
+      session_backend: "bearer",
+      access_expires_at: null,
+    });
+  });
+
+  it("shows email/password fields and create-account link", async () => {
+    render(
+      <QueryTestProvider>
+        <MemoryRouter>
+          <LoginPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Create one/i })).toHaveAttribute("href", "/register");
+    expect(screen.getByRole("button", { name: /^Sign in$/i })).toBeInTheDocument();
   });
 });

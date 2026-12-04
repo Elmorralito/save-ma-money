@@ -4,13 +4,13 @@ All runtime secrets and Compose variables live under **`environments/<name>/`**.
 
 ## Names
 
-| Folder       | Database                           | Auth (MVP)                                                    | Typical use                            |
-| ------------ | ---------------------------------- | ------------------------------------------------------------- | -------------------------------------- |
-| `local`      | B0 Docker Postgres                 | Supabase Auth (MVP); `AUTH_PROVIDER=local` for B0 pytest only | Day-to-day Compose API (`make api-up`) |
-| `staging`    | Any Postgres URL (pooler optional) | Supabase Auth                                                 | Staging                                |
-| `production` | Any Postgres URL (pooler optional) | Supabase Auth                                                 | Production (tighter CORS)              |
+| Folder       | Database                           | Auth                                      | Typical use                            |
+| ------------ | ---------------------------------- | ----------------------------------------- | -------------------------------------- |
+| `local`      | B0 Docker Postgres                 | Self-hosted HS256 + optional Google OAuth | Day-to-day Compose API (`make api-up`) |
+| `staging`    | Any Postgres URL (pooler optional) | Self-hosted HS256 + optional Google OAuth | Staging                                |
+| `production` | Any Postgres URL (pooler optional) | Self-hosted HS256 + optional Google OAuth | Production (tighter CORS)              |
 
-**Epic direction (2026-07-13):** Supabase is **Auth-only** for MVP ([#49](https://github.com/Elmorralito/save-ma-money/issues/49)). Supabase-hosted Postgres is optional — see [`docs/issues/README.md#part-iv--ppt-039-supabase-auth-reissue-49`](../docs/issues/README.md#part-iv--ppt-039-supabase-auth-reissue-49).
+**Auth direction:** the API owns identity (Google sign-in; password register/login only when `PASSWORD_AUTH_ENABLED=true`, for smoke/e2e scripts). Set `JWT_SECRET_KEY` (and a separate `GMAIL_TOKEN_ENCRYPTION_KEY` when `DEBUG=false`), and `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` to enable Google — see [`modules/web/docs/oauth-google-setup.md`](../modules/web/docs/oauth-google-setup.md).
 
 ## Selecting the active environment
 
@@ -47,7 +47,7 @@ make redis-smoke      # GET /health/ready + /health/redis against the API contai
 | Settings `HOST` / `PORT` | `environments/<env>/.env` (optional) | **Unused for bind** (compat only); Compose `CMD` is SSOT                     |
 | `API_PORT`               | Compose `.env`                       | Host→container **publish** map (`${API_PORT}:8000`), not in-container listen |
 
-Do not pass `--workers` on B0 without Redis rate limits (`REDIS_RATE_LIMIT_ENABLED=true`). See [`modules/api/README.md`](../modules/api/README.md) § Workers vs Redis.
+Do not pass `--workers` on B0 without Redis rate limits (`REDIS_RATE_LIMIT_ENABLED=true`). See [`modules/backend/README.md`](../modules/backend/README.md) § Workers vs Redis.
 
 ### Redis (PPT-043)
 
@@ -63,7 +63,7 @@ Config file: [`docker/redis/redis.conf`](../docker/redis/redis.conf) (AOF, 256mb
 
 ```bash
 cp environments/local/.env.example environments/local/.env
-# set DATABASE_URL / DB_* ; for day-to-day Auth set SUPABASE_URL + SUPABASE_ANON_KEY (PPT-039 landed)
+# set DATABASE_URL / DB_* and JWT_SECRET_KEY; optionally GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET
 
 cp environments/staging/.env.example environments/staging/.env
 # fill Auth + optional pooler / migrations URLs (never commit)
@@ -71,8 +71,5 @@ cp environments/staging/.env.example environments/staging/.env
 
 - Commit only `*.env.example` and this README.
 - Real `.env` files are gitignored (`environments/**/.env`).
-- `AUTH_PROVIDER` — omit or set `supabase` when `SUPABASE_URL` is set (auto); use `local` only for HS256 tests/CI. Register/login call Supabase Auth `sign_up` / `sign_in_with_password`.
-- API package docs: [`modules/api/README.md`](../modules/api/README.md)
-- Auth reissue: [`docs/issues/README.md#part-iv--ppt-039-supabase-auth-reissue-49`](../docs/issues/README.md#part-iv--ppt-039-supabase-auth-reissue-49)
-- Decision brief (+ G7 supersede): [`docs/issues/README.md#part-ii--ppt-031-c-supabase--fastapi-decision-31`](../docs/issues/README.md#part-ii--ppt-031-c-supabase--fastapi-decision-31)
-- Optional pooler checklist: [`docs/ops/b1-supabase-deploy-checklist.md`](../docs/ops/b1-supabase-deploy-checklist.md)
+- `AUTH_PROVIDER` — `local` (the only supported value): the API verifies passwords and mints HS256 JWTs.
+- API package docs: [`modules/backend/README.md`](../modules/backend/README.md)

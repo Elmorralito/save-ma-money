@@ -37,7 +37,7 @@ References: #52 (CI badge), #89 (hardening), #93 (uvicorn packaging).
 
 ## Platform rule (B0 + B1)
 
-<!-- Default for model/API data work: validate Docker Postgres (B0). Auth-only Supabase unless this issue needs pooler. Infra-only may say N/A. -->
+<!-- Default for model/API data work: validate Docker Postgres (B0). Use a pooler only if this issue needs it. Infra-only may say N/A. -->
 
 Validate on **B0 Docker Postgres** <!-- and optional B1 / Auth --> before closing.
 

@@ -5,9 +5,13 @@ description: Vertical-slice baseline reset (PPT-095 / #261) completed across Pha
 
 ## WHERE WE LEFT OFF (current)
 
-**Standing rule:** keep **user management and authentication in the Supabase
-project** using stateless JWKS Bearer tokens (`/api/v1/auth/*`). Papita API verifies
-JWTs and links `users` by `sub`.
+**Standing rule:** the Papita API **owns** authentication — email/password and
+Google sign-in (OAuth PKCE) both mint stateless HS256 JWTs (`/api/v1/auth/*`,
+`AUTH_PROVIDER=local`). No external identity provider besides Google OAuth.
+
+### Last completed (auth cleanup)
+
+- Removed all Supabase remnants: legacy `auth_provider='supabase'` literal (migration `t7c8d9e0f1a2` backfills rows), email-confirmation stub (`/auth/resend-confirmation`, SPA `/check-email` + `/auth/confirm`), `AUTH_AUTO_CONFIRM_EMAIL`, B1 pooler smoke tests, Supabase-specific scripts/docs. Refactored `routers/v1/auth.py` Google OAuth start/callback into small helpers; operator guide is `modules/web/docs/oauth-google-setup.md`.
 
 ### Last completed (this session)
 

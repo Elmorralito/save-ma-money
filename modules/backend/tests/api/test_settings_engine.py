@@ -44,7 +44,7 @@ class TestPostgresEngineKwargs:
 
     def test_b1_caps_overflow(self) -> None:
         kwargs = postgres_engine_kwargs(
-            url="postgresql+psycopg2://u:p@host.pooler.supabase.com:6543/postgres?pgbouncer=true",
+            url="postgresql+psycopg2://u:p@host.pooler.example.com:6543/postgres?pgbouncer=true",
             pool_size=5,
         )
         assert kwargs["pool_pre_ping"] is True
@@ -74,7 +74,7 @@ class TestSettingsEstablish:
     def test_pooler_url_passes_max_overflow_zero(self, _mock_logger: MagicMock, mock_establish: MagicMock) -> None:
         mock_establish.return_value = get_session_manager()
         get_settings.cache_clear()
-        url = "postgresql+psycopg2://u:p@aws-0-x.pooler.supabase.com:6543/postgres?pgbouncer=true"
+        url = "postgresql+psycopg2://u:p@aws-0-x.pooler.example.com:6543/postgres?pgbouncer=true"
         Settings(JWT_SECRET_KEY=_JWT, DATABASE_URL=url, DATABASE_POOL_SIZE=5)
         mock_establish.assert_called_once_with(
             connection=url,
@@ -169,63 +169,3 @@ class TestSettingsEstablish:
                 DATABASE_URL=None,
             )
         assert settings.LOG_LEVEL == "INFO"
-
-
-class TestShouldAutoConfirmEmail:
-    """Local AUTH_AUTO_CONFIRM_EMAIL gate."""
-
-    @patch("papita_txnsapi.config.settings.configure_database")
-    @patch("papita_txnsapi.config.settings.configure_logger")
-    def test_explicit_false_wins(self, _mock_logger: MagicMock, mock_establish: MagicMock) -> None:
-        mock_establish.return_value = get_session_manager()
-        get_settings.cache_clear()
-        with pytest.warns(UserWarning, match="DATABASE_URL is None"):
-            settings = Settings(
-                JWT_SECRET_KEY=_JWT,
-                DATABASE_URL=None,
-                AUTH_AUTO_CONFIRM_EMAIL=False,
-            )
-        assert settings.should_auto_confirm_email() is False
-
-    @patch("papita_txnsapi.config.settings.configure_database")
-    @patch("papita_txnsapi.config.settings.configure_logger")
-    def test_explicit_true_wins(self, _mock_logger: MagicMock, mock_establish: MagicMock) -> None:
-        mock_establish.return_value = get_session_manager()
-        get_settings.cache_clear()
-        with pytest.warns(UserWarning, match="DATABASE_URL is None"):
-            settings = Settings(
-                JWT_SECRET_KEY=_JWT,
-                DATABASE_URL=None,
-                AUTH_AUTO_CONFIRM_EMAIL=True,
-            )
-        assert settings.should_auto_confirm_email() is True
-
-    @patch("papita_txnsapi.config.settings.active_environment", return_value="local")
-    @patch("papita_txnsapi.config.settings.configure_database")
-    @patch("papita_txnsapi.config.settings.configure_logger")
-    def test_defaults_true_for_local(
-        self,
-        _mock_logger: MagicMock,
-        mock_establish: MagicMock,
-        _mock_env: MagicMock,
-    ) -> None:
-        mock_establish.return_value = get_session_manager()
-        get_settings.cache_clear()
-        with pytest.warns(UserWarning, match="DATABASE_URL is None"):
-            settings = Settings(JWT_SECRET_KEY=_JWT, DATABASE_URL=None, AUTH_AUTO_CONFIRM_EMAIL=None)
-        assert settings.should_auto_confirm_email() is True
-
-    @patch("papita_txnsapi.config.settings.active_environment", return_value="staging")
-    @patch("papita_txnsapi.config.settings.configure_database")
-    @patch("papita_txnsapi.config.settings.configure_logger")
-    def test_defaults_false_for_non_local(
-        self,
-        _mock_logger: MagicMock,
-        mock_establish: MagicMock,
-        _mock_env: MagicMock,
-    ) -> None:
-        mock_establish.return_value = get_session_manager()
-        get_settings.cache_clear()
-        with pytest.warns(UserWarning, match="DATABASE_URL is None"):
-            settings = Settings(JWT_SECRET_KEY=_JWT, DATABASE_URL=None, AUTH_AUTO_CONFIRM_EMAIL=None)
-        assert settings.should_auto_confirm_email() is False

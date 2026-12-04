@@ -73,6 +73,8 @@ class CashflowBucket(str, Enum):
     SAVINGS = "SAVINGS"
     CAPITAL_DEPLOYMENT = "CAPITAL_DEPLOYMENT"
     NON_OPERATING_INFLOW = "NON_OPERATING_INFLOW"
+    # Balance corrections posted by ``BalanceAdjustmentService``; excluded from spending and cashflow.
+    NON_OPERATING_ADJUSTMENT = "NON_OPERATING_ADJUSTMENT"
 
 
 class TransactionKind(str, Enum):

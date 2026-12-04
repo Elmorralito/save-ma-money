@@ -954,6 +954,18 @@
             ],
             "title": "Monthly Payment"
           },
+          "scheduled_monthly_payment": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Monthly Payment"
+          },
           "monthly_rent_income": {
             "anyOf": [
               {
@@ -1387,6 +1399,77 @@
         ],
         "title": "AuthProbeDetail",
         "type": "string"
+      },
+      "BalanceAdjustmentCreate": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /accounts/{account_id}/balance-adjustments``.\n\nAttributes:\n    target_balance: Desired balance in the account's currency. Negative values are\n        allowed for liability and credit accounts.\n    description: Note stored on the correcting transaction.",
+        "properties": {
+          "description": {
+            "default": "Balance correction",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "target_balance": {
+            "title": "Target Balance",
+            "type": "number"
+          }
+        },
+        "required": [
+          "target_balance"
+        ],
+        "title": "BalanceAdjustmentCreate",
+        "type": "object"
+      },
+      "BalanceAdjustmentResponse": {
+        "description": "Result of a balance correction.\n\nAttributes:\n    account_id: Account whose balance was checked or corrected.\n    previous_balance: Balance before the correction.\n    target_balance: Balance the caller requested.\n    adjustment_amount: Signed change applied; ``0`` when already at target.\n    currency: Account currency.\n    new_balance: Balance after the correction.\n    transaction: Posted correcting transaction, or ``None`` when no change was needed.",
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "adjustment_amount": {
+            "title": "Adjustment Amount",
+            "type": "number"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "new_balance": {
+            "title": "New Balance",
+            "type": "number"
+          },
+          "previous_balance": {
+            "title": "Previous Balance",
+            "type": "number"
+          },
+          "target_balance": {
+            "title": "Target Balance",
+            "type": "number"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransactionResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "account_id",
+          "previous_balance",
+          "target_balance",
+          "adjustment_amount",
+          "currency",
+          "new_balance"
+        ],
+        "title": "BalanceAdjustmentResponse",
+        "type": "object"
       },
       "BalanceResponse": {
         "description": "Response for ``GET /accounts/{account_id}/balance``.\n\nAttributes:\n    account_id: UUID of the queried account.\n    balance: Ledger or materialized balance amount.\n    currency: Balance currency code.\n    as_of: Timestamp of the last balance activity, when available.",
@@ -3420,6 +3503,83 @@
         "title": "GlobalSearchResponse",
         "type": "object"
       },
+      "GmailStatusResponse": {
+        "additionalProperties": false,
+        "description": "Live Gmail reachability for the owner's connection (no tokens or message content).\n\n``state`` is ``ok`` only after the stored token was refreshed and the Gmail API accepted it.",
+        "properties": {
+          "access_enabled": {
+            "title": "Access Enabled",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "client_not_configured",
+                  "token_unreadable",
+                  "invalid_grant",
+                  "api_disabled",
+                  "insufficient_scope",
+                  "auth_failed",
+                  "network_error",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "mailbox_email": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mailbox Email"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "state": {
+            "enum": [
+              "disabled",
+              "not_connected",
+              "ok",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "access_enabled",
+          "checked_at"
+        ],
+        "title": "GmailStatusResponse",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4753,6 +4913,19 @@
             "title": "Remaining Months",
             "type": "integer"
           },
+          "scheduled_monthly_payment": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional fixed cuota override; when omitted the engine calculates it.",
+            "title": "Scheduled Monthly Payment"
+          },
           "start_date": {
             "anyOf": [
               {
@@ -6076,18 +6249,22 @@
       },
       "RefreshRequest": {
         "additionalProperties": false,
-        "description": "JSON body for ``POST /auth/refresh`` (deferred under self-hosted HS256).\n\nSelf-hosted local mode returns 501 (no external refresh-token store).\n\nAttributes:\n    refresh_token: Opaque refresh token from a prior session (unused locally).",
+        "description": "Optional JSON body for ``POST /auth/refresh``.\n\nRenewal uses the current access JWT (bearer header or session cookie). The\nbody field is ignored and kept so older clients can still post it.\n\nAttributes:\n    refresh_token: Unused legacy field. Not accepted as a credential.",
         "properties": {
           "refresh_token": {
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Refresh Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Token"
           }
         },
-        "required": [
-          "refresh_token"
-        ],
         "title": "RefreshRequest",
         "type": "object"
       },
@@ -6165,11 +6342,8 @@
         "description": "Public register result with optional email-confirmation pending signal (PPT-068).\n\nSelf-hosted local register always issues a usable account immediately, so\n``email_confirmation_required`` stays ``False``. The flag remains on the\nwire for older SPA clients.",
         "properties": {
           "auth_provider": {
+            "const": "local",
             "default": "local",
-            "enum": [
-              "local",
-              "supabase"
-            ],
             "title": "Auth Provider",
             "type": "string"
           },
@@ -6251,36 +6425,6 @@
           "end_date"
         ],
         "title": "ReportPeriod",
-        "type": "object"
-      },
-      "ResendConfirmationRequest": {
-        "additionalProperties": false,
-        "description": "JSON body for ``POST /auth/resend-confirmation`` and BFF twin (PPT-068).\n\nAttributes:\n    email: Address that may still need signup confirmation.\n    email_redirect_to: Optional same-origin confirm landing URL (allowlisted).",
-        "properties": {
-          "email": {
-            "maxLength": 255,
-            "minLength": 5,
-            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
-            "title": "Email",
-            "type": "string"
-          },
-          "email_redirect_to": {
-            "anyOf": [
-              {
-                "maxLength": 2048,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email Redirect To"
-          }
-        },
-        "required": [
-          "email"
-        ],
-        "title": "ResendConfirmationRequest",
         "type": "object"
       },
       "SpendingBreakdownItem": {
@@ -8095,14 +8239,11 @@
         "type": "object"
       },
       "UserResponse": {
-        "description": "Public user profile returned by register and ``GET /auth/me``.\n\nNever includes password or other secrets. ``provider`` is the signup channel\n(email/Google/GitHub); ``auth_provider`` is the credential store label\n(``local``, or legacy ``supabase``).\n\nAttributes:\n    id: Tenant user id (JWT ``sub``).\n    username: Unique handle (often derived from email).\n    email: Canonical login email.\n    display_name: Optional human-readable name.\n    phone: Optional phone from profile.\n    provider: Signup / identity channel (``ProviderType``).\n    auth_provider: Credential store label (``local`` or legacy ``supabase``).\n    created_at: Row creation timestamp (required on the DTO).",
+        "description": "Public user profile returned by register and ``GET /auth/me``.\n\nNever includes password or other secrets. ``provider`` is the signup channel\n(email/Google/GitHub); ``auth_provider`` is the credential store label\n(always ``local``).\n\nAttributes:\n    id: Tenant user id (JWT ``sub``).\n    username: Unique handle (often derived from email).\n    email: Canonical login email.\n    display_name: Optional human-readable name.\n    phone: Optional phone from profile.\n    provider: Signup / identity channel (``ProviderType``).\n    auth_provider: Credential store label (always ``local``).\n    created_at: Row creation timestamp (required on the DTO).",
         "properties": {
           "auth_provider": {
+            "const": "local",
             "default": "local",
-            "enum": [
-              "local",
-              "supabase"
-            ],
             "title": "Auth Provider",
             "type": "string"
           },
@@ -8883,6 +9024,65 @@
         ]
       }
     },
+    "/api/v1/accounts/{account_id}/balance-adjustments": {
+      "post": {
+        "description": "Correct an account balance by posting one ledger transaction for the difference.\n\nBalances are derived from settled transactions, so this does not write a balance column.\nIt posts an INCOME (increase) or EXPENSE (decrease) in the ``Balance correction`` categories,\nwhich report paths exclude from spending and operating cashflow.\n\nArgs:\n    account_id: Account to correct.\n    body: Target balance and optional note.\n    owner: Authenticated tenant from JWT.\n    accounts_service: Tenant-scoped accounts service used for the 404 check.\n    adjustment_service: Posts the correcting transaction and refreshes balance views.\n    redis: Optional Redis client for cache invalidation.\n\nReturns:\n    Previous and new balance, the signed adjustment, and the posted transaction when one was needed.\n\nRaises:\n    HTTPException: 404 when the account is missing or not owned by the tenant; 422 when the\n        account is inactive or the target is not a finite number.",
+        "operationId": "adjust_account_balance_api_v1_accounts__account_id__balance_adjustments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BalanceAdjustmentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceAdjustmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Adjust Account Balance",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
     "/api/v1/ai/chat": {
       "post": {
         "description": "Forward a guarded prompt (+ optional redacted snapshot & surface context) via AITransportGateway.",
@@ -9165,7 +9365,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Clear the access-token cookie and return deferred status for stateless JWTs.",
+        "description": "Revoke the current session server-side and clear the access-token cookie.\n\nThe session id stays revoked until its absolute cap, so a copied token can no longer\ncall the API or be renewed. Always answers 204 so logout is idempotent.",
         "operationId": "logout_api_v1_auth_logout_post",
         "responses": {
           "204": {
@@ -9207,7 +9407,7 @@
     },
     "/api/v1/auth/oauth/callback": {
       "get": {
-        "description": "Browser redirect target for direct Google OAuth PKCE.",
+        "description": "Browser redirect target for direct Google OAuth PKCE.\n\nOn success sets the HttpOnly access-token cookie and redirects to the\nallowlisted SPA path; failures redirect to ``/login?oauth_error=1`` (or\n``account_exists`` when an existing password account is not linked).",
         "operationId": "oauth_callback_get_api_v1_auth_oauth_callback_get",
         "parameters": [
           {
@@ -9256,22 +9456,6 @@
                 }
               ],
               "title": "Error"
-            }
-          },
-          {
-            "in": "query",
-            "name": "error_description",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Error Description"
             }
           }
         ],
@@ -9345,7 +9529,7 @@
     },
     "/api/v1/auth/oauth/{provider}": {
       "get": {
-        "description": "Start direct local Google OAuth (PKCE).",
+        "description": "Start direct Google OAuth (PKCE).\n\nWith ``follow=true`` the browser is redirected to Google and the PKCE flow\nhandle is stored in a short-lived HttpOnly cookie; otherwise the authorize\nURL is returned as JSON.",
         "operationId": "start_oauth_api_v1_auth_oauth__provider__get",
         "parameters": [
           {
@@ -9355,22 +9539,6 @@
             "schema": {
               "title": "Provider",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "redirect_to",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Redirect To"
             }
           },
           {
@@ -9424,17 +9592,24 @@
     },
     "/api/v1/auth/refresh": {
       "post": {
-        "description": "Self-hosted HS256 JWTs do not use an external refresh-token store.",
+        "description": "Reissue the access JWT while the absolute session cap is still in the future.\n\nThe current access token is read from the ``Authorization`` bearer header or\nthe HttpOnly session cookie. ``body.refresh_token`` is accepted for older\nclients and is not a second credential. An elapsed access ``exp`` still\nrenews until ``session_exp``.",
         "operationId": "refresh_token_api_v1_auth_refresh_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RefreshRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RefreshRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -9501,41 +9676,6 @@
           }
         },
         "summary": "Register User",
-        "tags": [
-          "Authentication"
-        ]
-      }
-    },
-    "/api/v1/auth/resend-confirmation": {
-      "post": {
-        "description": "Soft-success resend confirmation stub for self-hosted local auth.\n\nAlways returns 204 (including unknown emails). Rate-limited with the\nregister bucket for anti-enumeration parity with older clients.",
-        "operationId": "resend_confirmation_api_v1_auth_resend_confirmation_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResendConfirmationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Resend Confirmation",
         "tags": [
           "Authentication"
         ]
@@ -10512,6 +10652,33 @@
           }
         ],
         "summary": "Start Gmail Oauth",
+        "tags": [
+          "Ingestion"
+        ]
+      }
+    },
+    "/api/v1/ingestion/gmail/status": {
+      "get": {
+        "description": "Check live whether Gmail access is allowed and the Gmail API accepts the owner's token.\n\nRead-only: refreshes the stored token and calls Gmail's profile endpoint. Does not read or\nlabel messages and does not write to the database.\n\nArgs:\n    owner: Authenticated tenant from JWT.\n    connection_service: Injected connection service.\n\nReturns:\n    Probe outcome with an actionable error code when the check fails.",
+        "operationId": "get_gmail_status_api_v1_ingestion_gmail_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GmailStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Gmail Status",
         "tags": [
           "Ingestion"
         ]

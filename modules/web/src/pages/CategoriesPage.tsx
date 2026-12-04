@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -43,7 +43,7 @@ import { formatApiError, isGlobalOrMissingCategoryError } from "@/lib/formatApiE
 import { formatSlugLabel } from "@/lib/formatSlugLabel";
 import type { CategoryResponse } from "@/types/domain";
 
-type CategorySortKey = "name" | "type" | "children" | "status";
+type CategorySortKey = "name" | "type" | "status";
 
 export function CategoriesPage() {
   const queryClient = useQueryClient();
@@ -72,7 +72,16 @@ export function CategoriesPage() {
   );
 
   const listQuery = useQuery(categoriesListQueryOptions(listParams));
-  const rawItems = listQuery.data?.items ?? [];
+  const rawItems = useMemo(() => listQuery.data?.items ?? [], [listQuery.data?.items]);
+
+  const categoryTypeLabel = useCallback(
+    (slug: string): string => {
+      if (slug === "income") return ct.income;
+      if (slug === "expense") return ct.expense;
+      return formatSlugLabel(slug);
+    },
+    [ct.expense, ct.income],
+  );
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -80,28 +89,65 @@ export function CategoriesPage() {
     return rawItems.filter(
       (cat) =>
         cat.name.toLowerCase().includes(q) ||
-        formatSlugLabel(cat.category_type).toLowerCase().includes(q),
+        categoryTypeLabel(cat.category_type).toLowerCase().includes(q),
     );
-  }, [rawItems, search]);
+  }, [categoryTypeLabel, rawItems, search]);
 
   const sortedItems = useMemo(
     () =>
       sortItems(filteredItems, sort, {
         name: (c) => c.name,
         type: (c) => c.category_type,
-        children: (c) => c.subcategories?.length ?? 0,
         status: (c) => (c.is_active ? 1 : 0),
       }),
     [filteredItems, sort],
   );
 
-  const displayItems = useMemo(() => {
-    if (!hasSearch) return sortedItems;
-    const start = (page - 1) * pageSize;
-    return sortedItems.slice(start, start + pageSize);
-  }, [hasSearch, page, pageSize, sortedItems]);
+  const parentNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cat of rawItems) {
+      map.set(cat.id, cat.name);
+    }
+    return map;
+  }, [rawItems]);
 
-  const total = hasSearch ? sortedItems.length : (listQuery.data?.total ?? sortedItems.length);
+  // Parents first (in the chosen sort order), each followed by its children; orphans stay at root level.
+  const orderedItems = useMemo(() => {
+    const presentIds = new Set(sortedItems.map((c) => c.id));
+    const childrenByParent = new Map<string, CategoryResponse[]>();
+    const roots: CategoryResponse[] = [];
+    for (const cat of sortedItems) {
+      if (cat.parent_id && presentIds.has(cat.parent_id)) {
+        const siblings = childrenByParent.get(cat.parent_id) ?? [];
+        siblings.push(cat);
+        childrenByParent.set(cat.parent_id, siblings);
+      } else {
+        roots.push(cat);
+      }
+    }
+    const result: CategoryResponse[] = [];
+    const visit = (cat: CategoryResponse) => {
+      result.push(cat);
+      for (const child of childrenByParent.get(cat.id) ?? []) visit(child);
+    };
+    roots.forEach(visit);
+    return result;
+  }, [sortedItems]);
+
+  const nestedIds = useMemo(() => {
+    const presentIds = new Set(orderedItems.map((c) => c.id));
+    return new Set(
+      orderedItems.filter((c) => c.parent_id && presentIds.has(c.parent_id)).map((c) => c.id),
+    );
+  }, [orderedItems]);
+
+  const displayItems = useMemo(() => {
+    if (!hasSearch) return orderedItems;
+    const start = (page - 1) * pageSize;
+    return orderedItems.slice(start, start + pageSize);
+  }, [hasSearch, orderedItems, page, pageSize]);
+
+  const total = hasSearch ? orderedItems.length : (listQuery.data?.total ?? orderedItems.length);
   const hasActiveFilters = search.trim() !== "" || categoryType !== "";
 
   const deleteMutation = useMutation({
@@ -140,12 +186,6 @@ export function CategoriesPage() {
     }
   }
 
-  function categoryTypeLabel(slug: string): string {
-    if (slug === "income") return ct.income;
-    if (slug === "expense") return ct.expense;
-    return formatSlugLabel(slug);
-  }
-
   function renderCategoriesSection(
     variantClass: string,
     badgeStyle: "plain" | "tinted" | "compact",
@@ -155,24 +195,24 @@ export function CategoriesPage() {
         <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
           <div className="space-y-1">
             <h1 className="text-2xl font-semibold tracking-tight text-balance">{ct.title}</h1>
-            <p className="text-sm text-muted-foreground text-pretty">{ct.subtitle}</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <p className="text-sm text-muted-foreground text-pretty">{ct.subtitle}</p>
+              <ScopedAITrigger
+                open={categoriesAi.open}
+                panelId={categoriesAi.panelId}
+                onToggle={categoriesAi.toggle}
+                compact
+              />
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <ScopedAITrigger
-              open={categoriesAi.open}
-              panelId={categoriesAi.panelId}
-              onToggle={categoriesAi.toggle}
-              compact={false}
-            />
-            <Button
-              type="button"
-              onClick={() => {
-                setCreateOpen(true);
-              }}
-            >
-              {ct.newCategory}
-            </Button>
-          </div>
+          <Button
+            type="button"
+            onClick={() => {
+              setCreateOpen(true);
+            }}
+          >
+            {ct.newCategory}
+          </Button>
         </header>
 
         <ScopedAIPanel
@@ -291,14 +331,7 @@ export function CategoriesPage() {
                       setSort((prev) => toggleSort(prev, key));
                     }}
                   />
-                  <SortableTableHead
-                    label={ct.colChildren}
-                    sortKey="children"
-                    sort={sort}
-                    onSort={(key) => {
-                      setSort((prev) => toggleSort(prev, key, "desc"));
-                    }}
-                  />
+                  <TableHead>{ct.colParent}</TableHead>
                   <SortableTableHead
                     label={ct.colStatus}
                     sortKey="status"
@@ -318,7 +351,9 @@ export function CategoriesPage() {
                       key={category.id}
                       className={badgeStyle === "compact" ? "h-10" : undefined}
                     >
-                      <TableCell className="font-medium">
+                      <TableCell
+                        className={nestedIds.has(category.id) ? "pl-8 font-medium" : "font-medium"}
+                      >
                         {category.name}
                         {isReadOnly ? (
                           <span className="ml-2 text-xs text-muted-foreground">
@@ -341,8 +376,9 @@ export function CategoriesPage() {
                           categoryTypeLabel(category.category_type)
                         )}
                       </TableCell>
-                      <TableCell className="tabular-nums text-muted-foreground">
-                        {category.subcategories?.length ?? 0}
+                      <TableCell className="text-muted-foreground">
+                        {(category.parent_id ? parentNameById.get(category.parent_id) : null) ??
+                          ct.noParent}
                       </TableCell>
                       <TableCell>
                         <span
@@ -361,6 +397,7 @@ export function CategoriesPage() {
                             icon={Pencil}
                             label={isReadOnly ? ct.readOnlyAction : ct.editCategory}
                             tone="sky"
+                            className="size-10"
                             disabled={isReadOnly}
                             onClick={() => {
                               setEditTarget(category);
@@ -370,6 +407,7 @@ export function CategoriesPage() {
                             icon={Trash2}
                             label={isReadOnly ? ct.readOnlyAction : ct.deleteCategory}
                             tone="rose"
+                            className="size-10"
                             disabled={isReadOnly}
                             onClick={() => {
                               setDeleteTarget(category);

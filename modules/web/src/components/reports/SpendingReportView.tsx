@@ -1,7 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { ArrowDownRight, ArrowUpRight, PiggyBank } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { categoriesListQueryOptions } from "@/api/queries";
 import { ScopedAIPanel, ScopedAITrigger, useScopedAIToggle } from "@/components/ai/ScopedAICopilot";
 import {
   SortableTableHead,
@@ -27,6 +29,9 @@ type SpendingReportViewProps = {
 
 type SpendingSortKey = "category" | "amount" | "percentage";
 
+const CATEGORY_PARAMS = { limit: 100, skip: 0 } as const;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const SLICE_PALETTE = [
   "#0ea5e9", // sky
   "#10b981", // emerald
@@ -38,11 +43,25 @@ const SLICE_PALETTE = [
   "#64748b", // slate
 ];
 
+function resolveSpendingLabel(raw: string, groupBy: string, nameById: Map<string, string>): string {
+  if (groupBy === "account") {
+    return raw;
+  }
+  const mapped = nameById.get(raw);
+  if (mapped) {
+    return mapped;
+  }
+  if (UUID_RE.test(raw)) {
+    return "Unknown category";
+  }
+  return raw;
+}
+
 /** Interactive Spending breakdown with SVG share ring, inline bars, and ledger drilldown. */
 export function SpendingReportView({ report, currency = "USD" }: SpendingReportViewProps) {
   const { locale } = useLocale();
   const ringAi = useScopedAIToggle();
-  const tableAi = useScopedAIToggle();
+  const categoriesQuery = useQuery(categoriesListQueryOptions(CATEGORY_PARAMS));
   const breakdown = report.breakdown ?? [];
   const [search, setSearch] = useState("");
   const [hoveredCat, setHoveredCat] = useState<string | null>(null);
@@ -52,6 +71,16 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
   });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+
+  const nameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cat of categoriesQuery.data?.items ?? []) {
+      map.set(cat.id, cat.name);
+    }
+    return map;
+  }, [categoriesQuery.data?.items]);
+
+  const labelFor = (raw: string) => resolveSpendingLabel(raw, report.group_by, nameById);
 
   const colorByCategory = useMemo(() => {
     const map = new Map<string, string>();
@@ -72,6 +101,7 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
           dashArray: string;
           dashOffset: number;
           _nextOffset: number;
+          label: string;
         }
       >
     >((acc, row) => {
@@ -79,6 +109,7 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
       const length = Math.max(2, (Math.max(0, row.percentage) / 100) * circumference);
       acc.push({
         ...row,
+        label: resolveSpendingLabel(row.category, report.group_by, nameById),
         color: colorByCategory.get(row.category) ?? "#64748b",
         dashArray: `${length.toFixed(2)} ${(circumference - length).toFixed(2)}`,
         dashOffset: -prevOffset,
@@ -86,7 +117,7 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
       });
       return acc;
     }, []);
-  }, [breakdown, colorByCategory]);
+  }, [breakdown, colorByCategory, nameById, report.group_by]);
 
   const activeSlice = useMemo(
     () => topSlices.find((s) => s.category === hoveredCat) ?? null,
@@ -96,17 +127,20 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return breakdown;
-    return breakdown.filter((row) => row.category.toLowerCase().includes(q));
-  }, [breakdown, search]);
+    return breakdown.filter((row) => {
+      const label = resolveSpendingLabel(row.category, report.group_by, nameById);
+      return label.toLowerCase().includes(q) || row.category.toLowerCase().includes(q);
+    });
+  }, [breakdown, nameById, report.group_by, search]);
 
   const sorted = useMemo(
     () =>
       sortItems(filtered, sort, {
-        category: (r) => r.category,
+        category: (r) => resolveSpendingLabel(r.category, report.group_by, nameById),
         amount: (r) => r.amount,
         percentage: (r) => r.percentage,
       }),
-    [filtered, sort],
+    [filtered, nameById, report.group_by, sort],
   );
 
   const paged = useMemo(() => {
@@ -186,7 +220,7 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
                 net_savings: report.net_savings,
                 hovered_or_filtered: hoveredCat ?? (search || null),
                 top_slices: topSlices.map((s) => ({
-                  category: s.category,
+                  category: s.label,
                   amount: s.amount,
                   pct: s.percentage,
                 })),
@@ -232,7 +266,7 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
                       onMouseEnter={() => setHoveredCat(slice.category)}
                       onMouseLeave={() => setHoveredCat(null)}
                       onClick={() => {
-                        setSearch((prev) => (prev === slice.category ? "" : slice.category));
+                        setSearch((prev) => (prev === slice.label ? "" : slice.label));
                         setPage(1);
                       }}
                     />
@@ -241,7 +275,7 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
               </svg>
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
                 <span className="max-w-[7rem] truncate text-[11px] font-medium text-muted-foreground">
-                  {activeSlice ? activeSlice.category : "Total"}
+                  {activeSlice ? activeSlice.label : "Total"}
                 </span>
                 <span className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
                   {activeSlice
@@ -258,12 +292,12 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
                     onMouseEnter={() => setHoveredCat(slice.category)}
                     onMouseLeave={() => setHoveredCat(null)}
                     onClick={() => {
-                      setSearch((prev) => (prev === slice.category ? "" : slice.category));
+                      setSearch((prev) => (prev === slice.label ? "" : slice.label));
                       setPage(1);
                     }}
                     className={cn(
                       "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left transition-colors",
-                      hoveredCat === slice.category || search === slice.category
+                      hoveredCat === slice.category || search === slice.label
                         ? "bg-muted font-medium"
                         : "hover:bg-muted/50",
                     )}
@@ -273,7 +307,7 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
                         className="size-2.5 shrink-0 rounded-full"
                         style={{ backgroundColor: slice.color }}
                       />
-                      <span className="truncate">{slice.category}</span>
+                      <span className="truncate">{slice.label}</span>
                     </span>
                     <span className="shrink-0 tabular-nums text-muted-foreground">
                       {slice.percentage.toFixed(1)}%
@@ -299,47 +333,8 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
                     setPage(1);
                   }}
                 />
-                <ScopedAITrigger
-                  open={tableAi.open}
-                  panelId={tableAi.panelId}
-                  onToggle={tableAi.toggle}
-                />
               </div>
             </div>
-            <ScopedAIPanel
-              id={tableAi.panelId}
-              open={tableAi.open}
-              onClose={tableAi.close}
-              module="reports"
-              view="spending"
-              control="spending-breakdown-table"
-              title="Spending Breakdown"
-              currency={currency}
-              className="m-3"
-              surfaceContext={{
-                currency,
-                group_by: report.group_by,
-                search_filter: search || null,
-                sort,
-                visible_rows: paged.slice(0, 12).map((r) => ({
-                  name: r.category,
-                  amount: r.amount,
-                  pct: r.percentage,
-                })),
-                total_filtered_rows: sorted.length,
-              }}
-              suggestedPrompts={
-                locale === "es-CO"
-                  ? [
-                      "Identifica los principales rubros en esta vista filtrada.",
-                      "¿Dónde hay mayor oportunidad de optimizar gasto?",
-                    ]
-                  : [
-                      "Analyze the top items in this filtered spending table.",
-                      "Where is the clearest opportunity to optimize spending?",
-                    ]
-              }
-            />
             <Table>
               <TableHeader>
                 <TableRow>
@@ -374,6 +369,9 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
               <TableBody>
                 {paged.map((row, index) => {
                   const color = colorByCategory.get(row.category) ?? "#64748b";
+                  const resolvedLabel = labelFor(row.category);
+                  const drilldownSearch =
+                    resolvedLabel !== "Unknown category" ? resolvedLabel : row.category;
                   return (
                     <TableRow
                       key={`${row.category}-${String(index)}`}
@@ -385,14 +383,14 @@ export function SpendingReportView({ report, currency = "USD" }: SpendingReportV
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <Link
-                              to={`/transactions?search=${encodeURIComponent(row.category)}`}
+                              to={`/transactions?search=${encodeURIComponent(drilldownSearch)}`}
                               className="inline-flex items-center gap-1.5 font-medium hover:text-primary"
                             >
                               <span
                                 className="size-2 shrink-0 rounded-full"
                                 style={{ backgroundColor: color }}
                               />
-                              <span>{row.category}</span>
+                              <span>{resolvedLabel}</span>
                               <ArrowUpRight className="size-3 text-muted-foreground" />
                             </Link>
                           </div>

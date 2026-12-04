@@ -5,6 +5,7 @@
 #   ./deploy/scripts/deploy-dev.sh up --build          # whole stack, waits for API health
 #   ./deploy/scripts/deploy-dev.sh up api              # API + deps only
 #   ./deploy/scripts/deploy-dev.sh up --profile ingestor ingestor   # optional email ingestion worker
+#   ./deploy/scripts/deploy-dev.sh up --profile ingestor-orchestrator ingestor-orchestrator
 #   ./deploy/scripts/deploy-dev.sh up postgres-db redis             # database + Redis only
 #
 # Images: modules/backend/Dockerfile (api, migrate, ingestor) and modules/web/Dockerfile (nginx SPA).
@@ -24,6 +25,12 @@ volumes:
   papita-local-env:
     driver: local
   papita-redis-data:
+    driver: local
+  hatchet-lite-postgres:
+    driver: local
+  hatchet-lite-config:
+    driver: local
+  hatchet-token:
     driver: local
 
 services:
@@ -119,7 +126,17 @@ services:
       AUTH_OAUTH_RATE_LIMIT_PER_MINUTE: "${AUTH_OAUTH_RATE_LIMIT_PER_MINUTE:-20}"
       AUTH_COOKIE_SECURE: "${AUTH_COOKIE_SECURE:-false}"
       JWT_SECRET_KEY: "${JWT_SECRET_KEY:-replace-with-long-random-secret-min-32-chars}"
-      # Tenant DB stays on Compose Postgres (Auth users live in Supabase Auth, not this DB)
+      # Password signup/login has no email-ownership check; scripts (auth smoke, e2e seed) opt in.
+      PASSWORD_AUTH_ENABLED: "${PASSWORD_AUTH_ENABLED:-false}"
+      # Google OAuth client: sign-in + per-user Gmail connect. The ingestor/orchestrator must use the
+      # same client and encryption key to refresh/decrypt the tokens this API issues.
+      GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+      GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
+      GOOGLE_OAUTH_REDIRECT_URI: "${GOOGLE_OAUTH_REDIRECT_URI:-}"
+      GMAIL_CLIENT_ID: "${GMAIL_CLIENT_ID:-}"
+      GMAIL_CLIENT_SECRET: "${GMAIL_CLIENT_SECRET:-}"
+      GMAIL_TOKEN_ENCRYPTION_KEY: "${GMAIL_TOKEN_ENCRYPTION_KEY:-}"
+      # Tenant DB and local auth users both live on Compose Postgres
       DATABASE_URL: "postgresql+psycopg2://${DB_USER:-admin}:${DB_PASSWORD:-admin}@postgres-db:${DB_PORT:-5435}/${DB_NAME:-papita}"
       LOG_LEVEL: "${LOG_LEVEL:-INFO}"
       ALLOWED_ORIGINS: '${ALLOWED_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000","http://localhost:5173","http://127.0.0.1:5173"]}'
@@ -178,6 +195,11 @@ services:
       PAPITA_INGESTOR_EMAIL_SUBJECTS: "${PAPITA_INGESTOR_EMAIL_SUBJECTS:-}"
       PAPITA_INGESTOR_EMAIL_SOURCE_LABEL: "${PAPITA_INGESTOR_EMAIL_SOURCE_LABEL:-}"
       PAPITA_INGESTOR_EMAIL_QUERY: "${PAPITA_INGESTOR_EMAIL_QUERY:-}"
+      # Per-user Gmail tokens are decrypted with these (must match the API) and refreshed with the same Google client.
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:-}"
+      GMAIL_TOKEN_ENCRYPTION_KEY: "${GMAIL_TOKEN_ENCRYPTION_KEY:-}"
+      GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+      GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
       # Startup preflight also validates Gmail auth (token file OR refresh-token triplet).
       GMAIL_CLIENT_ID: "${GMAIL_CLIENT_ID:-}"
       GMAIL_CLIENT_SECRET: "${GMAIL_CLIENT_SECRET:-}"
@@ -198,17 +220,123 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Local Hatchet Lite (auth disabled). Dashboard: http://localhost:8888
+  # gRPC for workers on this network: hatchet-lite:7077
+  hatchet-postgres:
+    profiles: ["ingestor-orchestrator"]
+    image: postgres:15-alpine
+    container_name: "${COMPOSE_NAME:-papita-transactions}-hatchet-postgres"
+    restart: unless-stopped
+    networks:
+      - papita-local-net
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_USER: hatchet
+      POSTGRES_PASSWORD: hatchet
+      POSTGRES_DB: hatchet
+    volumes:
+      - hatchet-lite-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d hatchet -U hatchet"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  hatchet-lite:
+    profiles: ["ingestor-orchestrator"]
+    image: ghcr.io/hatchet-dev/hatchet/hatchet-lite-dev:latest
+    pull_policy: missing
+    container_name: "${COMPOSE_NAME:-papita-transactions}-hatchet-lite"
+    restart: unless-stopped
+    networks:
+      - papita-local-net
+    ports:
+      - "${HATCHET_DASHBOARD_PORT:-8888}:8888"
+      - "${HATCHET_GRPC_PORT:-7077}:7077"
+    depends_on:
+      hatchet-postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://hatchet:hatchet@hatchet-postgres:5432/hatchet?sslmode=disable"
+      SERVER_AUTH_COOKIE_DOMAIN: localhost
+      SERVER_AUTH_COOKIE_INSECURE: "t"
+      SERVER_GRPC_BIND_ADDRESS: "0.0.0.0"
+      SERVER_GRPC_INSECURE: "t"
+      SERVER_GRPC_BROADCAST_ADDRESS: "hatchet-lite:7077"
+      SERVER_GRPC_PORT: "7077"
+      SERVER_URL: "http://localhost:${HATCHET_DASHBOARD_PORT:-8888}"
+      SERVER_AUTH_SET_EMAIL_VERIFIED: "t"
+      SERVER_INTERNAL_CLIENT_INTERNAL_GRPC_BROADCAST_ADDRESS: "hatchet-lite:7077"
+    volumes:
+      - hatchet-lite-config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8888/api/live || curl -fsS http://127.0.0.1:8888/api/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # One-shot: write a local worker token the ingestor container can read.
+  hatchet-token:
+    profiles: ["ingestor-orchestrator"]
+    image: ghcr.io/hatchet-dev/hatchet/hatchet-lite-dev:latest
+    pull_policy: missing
+    container_name: "${COMPOSE_NAME:-papita-transactions}-hatchet-token"
+    networks:
+      - papita-local-net
+    depends_on:
+      hatchet-lite:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://hatchet:hatchet@hatchet-postgres:5432/hatchet?sslmode=disable"
+    volumes:
+      - hatchet-lite-config:/config
+      - hatchet-token:/hatchet-token
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        if [ -s /hatchet-token/token ]; then
+          exit 0
+        fi
+        admin=""
+        for candidate in /hatchet/hatchet-admin /hatchet-admin; do
+          if [ -x "$$candidate" ]; then
+            admin="$$candidate"
+            break
+          fi
+        done
+        if [ -z "$$admin" ]; then
+          echo "hatchet-admin binary not found" >&2
+          exit 1
+        fi
+        raw="$$("$$admin" token create --config /config --tenant-id 707d0855-80ab-4e1f-a156-f1c4546cbf52 --expiresIn 8760h)"
+        printf '%s\n' "$$raw" | awk 'NF { line = $$0 } END { print line }' > /hatchet-token/token
+        chmod 644 /hatchet-token/token
+    restart: "no"
+
   # Optional Hatchet-orchestrated email ingestion worker (profile `ingestor-orchestrator`).
   ingestor-orchestrator:
     profiles: ["ingestor-orchestrator"]
     build:
       context: ./modules/backend
     image: papita-backend:local
-    command: ["python", "-m", "backend.domains.ingestion.cli", "--orchestrator", "--skip-env-file"]
+    command:
+      - python
+      - -c
+      - |
+        import os, pathlib, sys
+        token_file = pathlib.Path("/hatchet-token/token")
+        if not os.environ.get("HATCHET_CLIENT_TOKEN") and token_file.is_file():
+            os.environ["HATCHET_CLIENT_TOKEN"] = token_file.read_text(encoding="utf-8").strip()
+        os.execv(sys.executable, [sys.executable, "-m", "backend.domains.ingestion.cli", "--orchestrator", "--skip-env-file"])
     container_name: "${COMPOSE_NAME:-papita-transactions}-ingestor-orchestrator"
     restart: unless-stopped
     networks:
       - papita-local-net
+    volumes:
+      - hatchet-token:/hatchet-token:ro
     environment:
       PAPITA_ENV: "${PAPITA_ENV:-local}"
       DATABASE_URL: "postgresql+psycopg2://${DB_USER:-admin}:${DB_PASSWORD:-admin}@postgres-db:${DB_PORT:-5435}/${DB_NAME:-papita}"
@@ -221,6 +349,10 @@ services:
       PAPITA_INGESTOR_EMAIL_QUERY: "${PAPITA_INGESTOR_EMAIL_QUERY:-}"
       PAPITA_INGESTOR_ORCHESTRATOR_CRON: "${PAPITA_INGESTOR_ORCHESTRATOR_CRON:-0 * * * *}"
       PAPITA_INGESTOR_ORCHESTRATOR_WORKER_SLOTS: "${PAPITA_INGESTOR_ORCHESTRATOR_WORKER_SLOTS:-1}"
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:-}"
+      GMAIL_TOKEN_ENCRYPTION_KEY: "${GMAIL_TOKEN_ENCRYPTION_KEY:-}"
+      GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+      GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
       GMAIL_CLIENT_ID: "${GMAIL_CLIENT_ID:-}"
       GMAIL_CLIENT_SECRET: "${GMAIL_CLIENT_SECRET:-}"
       GMAIL_REFRESH_TOKEN: "${GMAIL_REFRESH_TOKEN:-}"
@@ -228,7 +360,7 @@ services:
       GMAIL_PROCESSED_LABEL: "${GMAIL_PROCESSED_LABEL:-PAPITA_PROCESSED}"
       GMAIL_TOKEN_FILE: "${GMAIL_TOKEN_FILE:-}"
       HATCHET_CLIENT_TOKEN: "${HATCHET_CLIENT_TOKEN:-}"
-      HATCHET_CLIENT_HOST_PORT: "${HATCHET_CLIENT_HOST_PORT:-hatchet-lite-grpc.orchestrator.svc.cluster.local:7070}"
+      HATCHET_CLIENT_HOST_PORT: "${HATCHET_CLIENT_HOST_PORT:-hatchet-lite:7077}"
       HATCHET_CLIENT_TLS_STRATEGY: "${HATCHET_CLIENT_TLS_STRATEGY:-none}"
       HATCHET_CLIENT_WORKER_HEALTHCHECK_ENABLED: "true"
     healthcheck:
@@ -237,6 +369,8 @@ services:
       postgres-db:
         condition: service_healthy
       migrate:
+        condition: service_completed_successfully
+      hatchet-token:
         condition: service_completed_successfully
 
   # Optional self-hosted single-owner AI sidecar (profile `ai-agent`) — private network only.

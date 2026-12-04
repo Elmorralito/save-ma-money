@@ -625,12 +625,14 @@ class TransactionsService(BaseService):
         status: TransactionStatus | None = None,
         start_date: date | datetime | None = None,
         end_date: date | datetime | None = None,
+        exclude_balance_adjustments: bool = False,
         **kwargs,
     ) -> pd.DataFrame:
         """Load matching tenant transactions without list pagination (report paths).
 
         Unlike ``list_transactions``, this applies SQL filters only and returns the
         full matching frame so analytics can aggregate without N+1 page loops.
+        ``exclude_balance_adjustments`` drops ``NON_OPERATING_ADJUSTMENT`` categories.
         """
         query_filters = build_transaction_list_filters(
             TransactionListFilterSpec(
@@ -641,6 +643,7 @@ class TransactionsService(BaseService):
                 category_id=category_id,
                 start_date=start_date,
                 end_date=end_date,
+                exclude_balance_adjustments=exclude_balance_adjustments,
             )
         )
         return self._repository.get_records(

@@ -55,7 +55,6 @@ const STATUS_BADGES: Record<string, string> = {
 export function PlannedVsActualView({ report }: PlannedVsActualViewProps) {
   const { locale } = useLocale();
   const rollupsAi = useScopedAIToggle();
-  const itemsAi = useScopedAIToggle();
   const [filterMode, setFilterMode] = useState<VarianceFilter>("all");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortState<VarianceSortKey>>({ key: "due", direction: "asc" });
@@ -159,6 +158,16 @@ export function PlannedVsActualView({ report }: PlannedVsActualViewProps) {
 
   return (
     <div className="space-y-6">
+      {summary.planned_income === 0 ? (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
+        >
+          Planned income is zero, so the FCF delta is mostly unplanned income — don’t treat a large
+          green Δ as excellence.
+        </div>
+      ) : null}
+
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <MetricBox
           label="Planned vs. Actual Income"
@@ -363,52 +372,8 @@ export function PlannedVsActualView({ report }: PlannedVsActualViewProps) {
                 </Button>
               ))}
             </div>
-            <ScopedAITrigger
-              open={itemsAi.open}
-              panelId={itemsAi.panelId}
-              onToggle={itemsAi.toggle}
-            />
           </div>
         </div>
-
-        <ScopedAIPanel
-          id={itemsAi.panelId}
-          open={itemsAi.open}
-          onClose={itemsAi.close}
-          module="reports"
-          view="variance"
-          control="variance-items-table"
-          title="Template & Unplanned Variance"
-          currency={currency}
-          className="m-3"
-          surfaceContext={{
-            currency,
-            filter_mode: filterMode,
-            search: search || null,
-            sort,
-            total_rows: combinedRows.length,
-            reconciliation_flags: reconciliation_flags.slice(0, 8),
-            visible_rows: pagedRows.slice(0, 10).map((r) => ({
-              title: r.title,
-              bucket: r.bucket,
-              planned: r.planned,
-              actual: r.actual,
-              variance: r.variance,
-              status: r.status,
-            })),
-          }}
-          suggestedPrompts={
-            locale === "es-CO"
-              ? [
-                  "¿Qué movimientos no planeados o vencidos requieren atención?",
-                  "Explica las alertas de conciliación y cómo resolverlas.",
-                ]
-              : [
-                  "Which overdue, over-budget, or unplanned items need action?",
-                  "Explain the active reconciliation flags and how to clean them up.",
-                ]
-          }
-        />
 
         {combinedRows.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-muted-foreground">
@@ -564,7 +529,14 @@ export function PlannedVsActualView({ report }: PlannedVsActualViewProps) {
                 key={`${flag.code}-${String(idx)}`}
                 className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-background px-3 py-2"
               >
-                <span>{flag.message}</span>
+                <span className="min-w-0 flex-1">
+                  {flag.message}
+                  {flag.amount != null ? (
+                    <span className="ml-2 font-medium tabular-nums text-foreground">
+                      {formatMoney(flag.amount, currency)}
+                    </span>
+                  ) : null}
+                </span>
                 <span className="rounded bg-muted px-2 py-0.5 font-medium text-muted-foreground">
                   {formatSlugLabel(flag.code)}
                 </span>

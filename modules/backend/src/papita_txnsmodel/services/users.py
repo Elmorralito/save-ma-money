@@ -159,7 +159,7 @@ class UsersService(BaseService):
         """Verify local-login credentials and return the user on success.
 
         Accepts either ``users.username`` or ``users.email`` as the login identifier.
-        Returns None for unknown users, Supabase-managed rows, and wrong passwords
+        Returns None for unknown users, passwordless OAuth profiles, and wrong passwords
         (same failure path — no enumeration).
 
         Args:
@@ -240,7 +240,7 @@ class UsersService(BaseService):
         return self.create(obj=user, owner=None)
 
     def get_by_email(self, email: str, *, require_active: bool = True) -> UsersDTO | None:
-        """Resolve a tenant user by email (local or Supabase-linked rows).
+        """Resolve a tenant user by email (password or Google OAuth rows).
 
         Args:
             email: Login email (normalized to lowercase).

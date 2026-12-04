@@ -29,6 +29,7 @@ class EmailFlowDeps:  # pylint: disable=too-many-instance-attributes
     establish_db: bool | None = None
     verify_owner: bool | None = None
     connection_service: Any | None = None
+    on_gmail_credentials_refreshed: Any | None = None
     run_service: Any | None = None
     persist_status: bool | None = None
     deployment_name: str | None = None

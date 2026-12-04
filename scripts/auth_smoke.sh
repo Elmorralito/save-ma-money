@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1090,SC1091
-# PPT-039 Auth smoke: Supabase JWT → GET /api/v1/auth/me (+ optional accounts list).
+# Auth smoke: register → login (HS256 JWT) → GET /api/v1/auth/me (+ optional accounts list).
 #
 # Requires environments/$PAPITA_ENV/.env with:
-#   AUTH_PROVIDER=supabase
-#   SUPABASE_URL
-#   SUPABASE_ANON_KEY
+#   AUTH_PROVIDER=local
+#   JWT_SECRET_KEY
+#   PASSWORD_AUTH_ENABLED=true (password register/login is off by default)
 #   DATABASE_URL (any Postgres the API process uses)
 #
 # Default environment: local (override with PAPITA_ENV or --env).
@@ -52,20 +52,13 @@ else
   exit 1
 fi
 
-if [[ "${AUTH_PROVIDER:-}" != "supabase" ]]; then
-  log ERROR "AUTH_PROVIDER must be supabase for Auth smoke (got '${AUTH_PROVIDER:-unset}')."
-  log ERROR "Add AUTH_PROVIDER=supabase to ${ENV_FILE}"
-  exit 1
-fi
-
-if [[ -z "${SUPABASE_URL:-}" || -z "${SUPABASE_ANON_KEY:-}" ]]; then
-  log ERROR "SUPABASE_URL and SUPABASE_ANON_KEY are required for Auth smoke."
+if [[ "${AUTH_PROVIDER:-local}" != "local" ]]; then
+  log ERROR "AUTH_PROVIDER must be local for Auth smoke (got '${AUTH_PROVIDER:-unset}')."
   exit 1
 fi
 
 SUFFIX="$(python3 -c 'import uuid; print(uuid.uuid4().hex[:10])')"
-# Supabase Auth rejects .local / example.* test domains and rate-limits default SMTP.
-# Prefer a real domain you control (or set AUTH_SMOKE_EMAIL to a full address).
+# Set AUTH_SMOKE_EMAIL to a full address, or AUTH_SMOKE_EMAIL_DOMAIN to generate one.
 if [[ -n "${AUTH_SMOKE_EMAIL:-}" ]]; then
   SMOKE_EMAIL="${AUTH_SMOKE_EMAIL}"
   SMOKE_USER="${AUTH_SMOKE_USERNAME:-smk_${SUFFIX}}"
@@ -73,9 +66,6 @@ else
   SMOKE_DOMAIN="${AUTH_SMOKE_EMAIL_DOMAIN:-}"
   if [[ -z "${SMOKE_DOMAIN}" ]]; then
     log ERROR "Set AUTH_SMOKE_EMAIL or AUTH_SMOKE_EMAIL_DOMAIN in ${ENV_FILE}."
-    log ERROR "Supabase rejects test domains (e.g. example.com / .local)."
-    log ERROR "Also disable Auth → Providers → Email → Confirm email for local smoke,"
-    log ERROR "or configure custom SMTP (default SMTP is rate-limited)."
     exit 1
   fi
   SMOKE_EMAIL="auth_smoke_${SUFFIX}@${SMOKE_DOMAIN}"

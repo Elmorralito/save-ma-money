@@ -11,8 +11,11 @@ import {
   OWNERSHIP_SLUGS,
   type AccountKindSlug,
 } from "@/lib/accountKinds";
+import { formatSlugLabel } from "@/lib/formatSlugLabel";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+
+const CURRENCY_OPTIONS = ["COP", "USD", "EUR", "GBP", "MXN", "CLP", "PEN", "BRL"] as const;
 
 type AccountFormFieldsProps = {
   form: UseFormReturn<AccountFormState>;
@@ -64,7 +67,7 @@ export function AccountFormFields({ form, mode, idPrefix }: AccountFormFieldsPro
           >
             {ACCOUNT_KIND_SLUGS.map((kind) => (
               <option key={kind} value={kind}>
-                {kind}
+                {formatSlugLabel(kind)}
               </option>
             ))}
           </NativeSelect>
@@ -81,7 +84,7 @@ export function AccountFormFields({ form, mode, idPrefix }: AccountFormFieldsPro
           >
             {LEDGER_SIDE_SLUGS.map((side) => (
               <option key={side} value={side}>
-                {side}
+                {side === "asset" ? "Asset" : "Liability"}
               </option>
             ))}
           </NativeSelect>
@@ -94,30 +97,33 @@ export function AccountFormFields({ form, mode, idPrefix }: AccountFormFieldsPro
           htmlFor={`${idPrefix}-currency`}
           error={errors.currency?.message}
         >
-          <Input
-            id={`${idPrefix}-currency`}
-            minLength={3}
-            maxLength={3}
-            {...register("currency", {
-              onChange: (event) => {
-                setValue("currency", event.target.value.toUpperCase());
-              },
-            })}
-          />
+          <NativeSelect id={`${idPrefix}-currency`} {...register("currency")}>
+            {CURRENCY_OPTIONS.map((code) => (
+              <option key={code} value={code}>
+                {code}
+              </option>
+            ))}
+          </NativeSelect>
         </FormField>
-        <FormField
-          label="Initial value"
-          htmlFor={`${idPrefix}-initial`}
-          error={errors.initial_value?.message}
-        >
-          <Input
-            id={`${idPrefix}-initial`}
-            type="number"
-            min={0}
-            step="any"
-            {...register("initial_value")}
-          />
-        </FormField>
+        {mode === "create" ? (
+          <FormField
+            label="Opening balance (optional)"
+            htmlFor={`${idPrefix}-initial`}
+            error={errors.initial_value?.message}
+          >
+            <Input
+              id={`${idPrefix}-initial`}
+              type="number"
+              min={0}
+              step="any"
+              {...register("initial_value")}
+            />
+          </FormField>
+        ) : (
+          <p className="self-end pb-2 text-xs text-muted-foreground">
+            Live balance changes via transactions or Correct balance.
+          </p>
+        )}
       </div>
 
       {mode === "edit" ? (

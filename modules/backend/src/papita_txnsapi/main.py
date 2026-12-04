@@ -16,8 +16,9 @@ import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from papita_txnsapi.config.settings import Settings, get_settings
@@ -79,6 +80,26 @@ def _build_lifespan(settings: Settings):
     return lifespan
 
 
+def _register_web_app_redirects(app: FastAPI, web_app_url: str) -> None:
+    """Redirect SPA page paths that land on the API origin to the web app.
+
+    The Gmail OAuth callback answers with a relative ``/settings`` redirect, which the browser
+    resolves against the API host. Forwarding those navigations keeps the query string intact.
+
+    Args:
+        app: Application to register the redirect routes on.
+        web_app_url: Absolute origin of the SPA (no trailing path).
+    """
+    base_url = web_app_url.rstrip("/")
+
+    @app.get("/settings", include_in_schema=False)
+    def redirect_settings_to_web_app(request: Request) -> RedirectResponse:
+        target = f"{base_url}/settings"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(url=target, status_code=302)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and configure the FastAPI application.
 
@@ -128,6 +149,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(api_v1_router, prefix="/api/v1")
+    _register_web_app_redirects(app, app_settings.WEB_APP_URL)
 
     return app
 
