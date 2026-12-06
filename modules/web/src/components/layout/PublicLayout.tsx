@@ -2,9 +2,9 @@ import { Activity, Landmark, ShieldCheck } from "lucide-react";
 import { Outlet } from "react-router-dom";
 
 const PILLARS = [
-  { icon: Landmark, label: "All accounts", hint: "No pretending that card isn't yours" },
-  { icon: Activity, label: "Real runway", hint: "Months left before ramen season" },
-  { icon: ShieldCheck, label: "Owner-only", hint: "Nobody else sees 2 a.m. receipts" },
+  { icon: Landmark, label: "One ledger", hint: "Every balance traces to a transaction" },
+  { icon: Activity, label: "Cash runway", hint: "See how long liquid cash lasts" },
+  { icon: ShieldCheck, label: "Your data", hint: "Visible only to your signed-in account" },
 ] as const;
 
 /** Split brand + elevated auth card layout for unauthenticated routes (login / register). */
@@ -29,7 +29,7 @@ export function PublicLayout() {
         <div className="relative z-10 flex items-center justify-between gap-4">
           <span className="text-base font-semibold tracking-tight text-white">{title}</span>
           <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-[11px] font-medium tracking-wide text-emerald-300">
-            Financial Freedom (Soon™)
+            Broke but planning
           </span>
         </div>
 
@@ -46,12 +46,12 @@ export function PublicLayout() {
           </div>
 
           <div className="mt-4 max-w-md space-y-2.5">
-            <h2 className="text-2xl font-semibold leading-snug tracking-tight text-balance text-white xl:text-[28px]">
-              Broke is temporary. Your spreadsheet denial doesn&apos;t have to be.
-            </h2>
+            <p className="text-2xl font-semibold leading-snug tracking-tight text-balance text-white xl:text-[28px]">
+              Your household ledger — auditable balances, dues, and cashflow in one place.
+            </p>
             <p className="text-sm leading-relaxed text-white/70">
-              Reconcile every account, check how long your cash actually lasts, and catch every
-              questionable bank alert in one place.
+              Sign in to reconcile accounts, track payment dues, and read reports that match the
+              ledger.
             </p>
           </div>
         </div>
@@ -68,9 +68,7 @@ export function PublicLayout() {
               </li>
             ))}
           </ul>
-          <p className="text-center text-xs text-white/65">
-            {title} · Broke and still better than your budget :)
-          </p>
+          <p className="text-center text-xs text-white/65">{title} · personal finance ledger</p>
         </div>
       </aside>
 
@@ -84,11 +82,11 @@ export function PublicLayout() {
         <header className="flex items-center justify-between border-b border-border bg-card px-5 py-3.5 lg:hidden">
           <span className="text-sm font-semibold tracking-tight text-foreground">{title}</span>
           <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary">
-            Soon™
+            Broke but planning
           </span>
         </header>
 
-        <main className="flex flex-1 items-start justify-center px-4 py-10 sm:items-center sm:px-8">
+        <main className="flex flex-1 items-end justify-center px-4 pb-10 pt-8 sm:items-center sm:px-8 sm:py-10">
           <div
             className="animate-papita-card-enter w-full max-w-md rounded-2xl border border-border bg-card p-6 text-card-foreground sm:p-8"
             style={{ contain: "layout style" }}

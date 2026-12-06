@@ -19,14 +19,23 @@ from pydantic import BaseModel, ValidationError
 
 from papita_ingestor_core.types.records import RunResult
 from papita_ingestor_email.flow_settings import EmailFlowSettings
-from papita_ingestor_email.flows.email_flow import build_email_ingestion_flow
+from papita_ingestor_email.flows.email_flow import (
+    build_email_ingestion_flow,
+    connection_has_channel_scope,
+)
 from papita_ingestor_email.runtime import load_environment_file
 from papita_ingestor_email.wiring import EmailFlowDeps
+from papita_txnsmodel.access.ingestion.dto import IngestionConnectionDTO
 
 logger = logging.getLogger(__name__)
 
 _INGEST_CONCURRENCY = ConcurrencyExpression(
-    expression="'constant'",
+    expression='has(input.owner_id) ? string(input.owner_id) : "default"',
+    max_runs=1,
+    limit_strategy=ConcurrencyLimitStrategy.CANCEL_NEWEST,
+)
+_CRON_CONCURRENCY = ConcurrencyExpression(
+    expression="'email-ingest-cron'",
     max_runs=1,
     limit_strategy=ConcurrencyLimitStrategy.CANCEL_NEWEST,
 )
@@ -117,24 +126,79 @@ def build_email_ingest_task(hatchet: Any, *, settings: EmailFlowSettings | None 
     return email_ingest
 
 
-def build_email_ingest_cron_task(hatchet: Any, *, settings: EmailFlowSettings | None = None) -> Any:
-    """Register the scheduled ``email-ingest-cron`` task on a Hatchet client."""
+def load_due_gmail_connections() -> list[IngestionConnectionDTO]:
+    """Load every owner connection the hourly cron may enqueue.
+
+    Returns:
+        Enabled Gmail connections that store a refresh token. Callers still skip
+        rows that have no channel filter.
+    """
+    from papita_ingestor_email.runtime import establish_database_from_env
+    from papita_txnsmodel.services.ingestion_status import IngestionConnectionService
+
+    establish_database_from_env(require=True)
+    return IngestionConnectionService().list_gmail_enabled_connections()
+
+
+def build_email_ingest_cron_task(
+    hatchet: Any,
+    *,
+    settings: EmailFlowSettings | None = None,
+    ingest_task: Any | None = None,
+    list_connections: Any | None = None,
+) -> Any:
+    """Register the scheduled ``email-ingest-cron`` task on a Hatchet client.
+
+    Each tick enqueues one ``email-ingest`` run per owner who enabled Gmail and
+    saved channel rules. Enqueue is fire-and-forget so a one-slot worker can
+    finish the cron before the child runs start.
+    """
     cfg = settings or EmailFlowSettings()
+    loader = list_connections or load_due_gmail_connections
 
     @hatchet.task(
         name="email-ingest-cron",
         on_crons=[cfg.orchestrator_email_ingest_cron],
-        concurrency=_INGEST_CONCURRENCY,
+        concurrency=_CRON_CONCURRENCY,
         execution_timeout=timedelta(minutes=15),
         schedule_timeout=timedelta(minutes=10),
         retries=1,
     )
     def email_ingest_cron(payload: EmptyModel, ctx: Context) -> dict[str, int]:
-        """Scheduled Gmail ingestion pass."""
+        """Enqueue one Gmail ingestion run per enabled owner."""
         del payload, ctx
-        flow_fn = build_email_ingestion_flow(deps=EmailFlowDeps(flow_settings=cfg))
-        result = flow_fn(None)
-        summary = _run_result_summary(result)
+        if ingest_task is None:
+            raise NonRetryableException("email-ingest task is not registered on the cron worker")
+
+        due = list(loader())
+        enqueued = 0
+        skipped = 0
+        enqueue_failed = 0
+        for connection in due:
+            if not connection_has_channel_scope(connection):
+                skipped += 1
+                logger.info(
+                    "Skipping hourly Gmail ingestion: no channel rules owner_id=%s",
+                    connection.owner_id,
+                )
+                continue
+            child_input = EmailIngestInput(owner_id=connection.owner_id)
+            try:
+                ingest_task.run(
+                    child_input.model_dump(mode="json", exclude_none=True),
+                    wait_for_result=False,
+                )
+            except Exception:  # pylint: disable=broad-except
+                enqueue_failed += 1
+                logger.exception(
+                    "Failed to enqueue email-ingest owner_id=%s",
+                    connection.owner_id,
+                )
+                continue
+            enqueued += 1
+            logger.info("Enqueued hourly email-ingest owner_id=%s", connection.owner_id)
+
+        summary = {"enqueued": enqueued, "skipped": skipped, "enqueue_failed": enqueue_failed}
         logger.info("orchestrator email-ingest-cron done %s", summary)
         return summary
 
@@ -183,9 +247,10 @@ def run_orchestrator_worker(*, slots: int | None = None, skip_env_file: bool = F
     settings = EmailFlowSettings()
     effective_slots = slots if slots is not None else settings.orchestrator_worker_slots
     hatchet = Hatchet()
+    ingest_task = build_email_ingest_task(hatchet, settings=settings)
     workflows = [
-        build_email_ingest_task(hatchet, settings=settings),
-        build_email_ingest_cron_task(hatchet, settings=settings),
+        ingest_task,
+        build_email_ingest_cron_task(hatchet, settings=settings, ingest_task=ingest_task),
     ]
     worker = hatchet.worker(
         name="papita-ingestor-email",
@@ -207,6 +272,7 @@ __all__ = [
     "HatchetEmailIngestionDispatcher",
     "build_email_ingest_cron_task",
     "build_email_ingest_task",
+    "load_due_gmail_connections",
     "parse_email_ingest_input",
     "run_orchestrator_worker",
 ]

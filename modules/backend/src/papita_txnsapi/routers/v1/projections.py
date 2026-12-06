@@ -69,6 +69,7 @@ class AccountProjectionConfigUpdate(BaseModel):
     monthly_insurance: float | None = Field(default=None, ge=0)
     extra_monthly_payment: float | None = Field(default=None, ge=0)
     monthly_payment: float | None = Field(default=None, ge=0)
+    scheduled_monthly_payment: float | None = Field(default=None, gt=0)
     investment_type: str | None = None
     monthly_contribution: float | None = Field(default=None, ge=0)
     horizon_years: int | None = Field(default=None, ge=1, le=40)

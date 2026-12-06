@@ -89,7 +89,7 @@ flowchart TB
 | API     | `papita_txnsapi/`              | Settings, auth helpers, unified REST reference — see [`modules/api/README.md`](./modules/api/README.md); routers via [#42](https://github.com/Elmorralito/save-ma-money/issues/42) |
 | Web     | `modules/web/` (`@papita/web`) | Vite + React SPA — UI + BFF cookie session only; see [`modules/web/README.md`](./modules/web/README.md) · epic [#112](https://github.com/Elmorralito/save-ma-money/issues/112)     |
 
-**Platform:** PostgreSQL only — Docker Postgres locally (B0), Supabase for hosted environments (B1). DuckDB is deprecated ([#31](https://github.com/Elmorralito/save-ma-money/issues/31)).
+**Platform:** PostgreSQL only — Docker Postgres locally (B0), any hosted Postgres elsewhere. DuckDB is deprecated ([#31](https://github.com/Elmorralito/save-ma-money/issues/31)).
 
 ---
 
@@ -103,7 +103,7 @@ flowchart TB
 | **Design program (PPT-031)**  | **Closed** ([#28](https://github.com/Elmorralito/save-ma-money/issues/28)) — unified in [`docs/design/ARCHITECTURE.md`](./docs/design/ARCHITECTURE.md) (v0 audit, v3 schema, API mapping, coverage matrix, auth, migrations)                                                                    |
 | **API documentation**         | Consolidated in [`modules/api/README.md`](./modules/api/README.md) (replaces legacy `API_*.md.md` specs). Issue briefs: [`docs/issues/README.md`](./docs/issues/README.md)                                                                                                                      |
 | **API implementation**        | Runnable FastAPI MVP — health, auth, accounts, categories, transactions, movements, reports; OpenAPI at `/api/openapi.json`                                                                                                                                                                     |
-| **API epic (PPT-032)**        | Children **#43–#50 closed**; epic [#42](https://github.com/Elmorralito/save-ma-money/issues/42) open for formal close-out. Auth = Supabase only ([#49](https://github.com/Elmorralito/save-ma-money/issues/49)); B0 Postgres gate                                                               |
+| **API epic (PPT-032)**        | Children **#43–#50 closed**; epic [#42](https://github.com/Elmorralito/save-ma-money/issues/42) open for formal close-out. Auth = self-hosted HS256 + Google OAuth ([#49](https://github.com/Elmorralito/save-ma-money/issues/49)); B0 Postgres gate                                                               |
 | **Web SPA (PPT-046)**         | `modules/web` epic [#112](https://github.com/Elmorralito/save-ma-money/issues/112) — Vite/React client on FastAPI v1 + BFF cookies; setup in [`modules/web/README.md`](./modules/web/README.md); index brief [docs/issues Part VII](./docs/issues/README.md#part-vii--ppt-046-web-spa-epic-112) |
 
 Post-MVP items (budgets, splits, recurrence) are documented in [`docs/design/ARCHITECTURE.md#part-iii--post-mvp-v4-extensions-ppt-031-track-a`](./docs/design/ARCHITECTURE.md#part-iii--post-mvp-v4-extensions-ppt-031-track-a) and intentionally out of the v3 MVP scope.
@@ -243,7 +243,7 @@ Each package has its own README with layer-specific setup, architecture, and ref
 | [III — v4 extensions](./docs/design/ARCHITECTURE.md#part-iii--post-mvp-v4-extensions-ppt-031-track-a) | Budgets, splits, recurrence (post-MVP)   |
 | [IV — API mapping](./docs/design/ARCHITECTURE.md#part-iv--api--model-mapping-ppt-031-c-33)            | Endpoint → Service → DTO → SQLModel      |
 | [V — coverage matrix](./docs/design/ARCHITECTURE.md#part-v--api-coverage-matrix-ppt-033-43)           | 32-endpoint validation status            |
-| [VI — auth contract](./docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e)            | Supabase Auth (JWKS) + local HS256 tests |
+| [VI — auth contract](./docs/design/ARCHITECTURE.md#part-vi--auth-contract-ppt-031-track-e)            | Self-hosted HS256 + Google OAuth      |
 | [VII — migration runbook](./docs/design/ARCHITECTURE.md#part-vii--migration-runbook-ppt-031-d-34)     | B0 validation, rollback, FR-14           |
 
 Issue briefs (PPT-031/032): [`docs/issues/README.md`](./docs/issues/README.md). Legacy names `API_Endpoints.md.md` / standalone `PPT-031-*.md` design files were merged into [`modules/api/README.md`](./modules/api/README.md) and [`docs/design/ARCHITECTURE.md`](./docs/design/ARCHITECTURE.md).

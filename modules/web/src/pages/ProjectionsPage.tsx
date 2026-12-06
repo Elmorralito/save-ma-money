@@ -23,6 +23,7 @@ import { ScopedAIPanel, ScopedAITrigger, useScopedAIToggle } from "@/components/
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { MoneyInput } from "@/components/ui/money-input";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
   Table,
@@ -94,6 +95,8 @@ export function ProjectionsPage() {
   const [loanExtraMonthly, setLoanExtraMonthly] = useState(0);
   const [loanLumpSum, setLoanLumpSum] = useState(0);
   const [loanMethod, setLoanMethod] = useState<AmortizationMethod>("french_fixed");
+  const [loanCuota, setLoanCuota] = useState(0);
+  const [loanCuotaTouched, setLoanCuotaTouched] = useState(false);
   const [loanResult, setLoanResult] = useState<LoanAmortizationResponse | null>(null);
 
   // Credit card state
@@ -140,6 +143,7 @@ export function ProjectionsPage() {
     const cfg = selectedAccount.config ?? {};
     queueMicrotask(() => {
       if (selectedAccount.group === "debt") {
+        const savedCuota = num(cfg.scheduled_monthly_payment, 0);
         setLoanPrincipal(selectedAccount.balance > 0 ? selectedAccount.balance : 10_000_000);
         setLoanRate(num(cfg.annual_rate_pct, 15.0));
         setLoanConv((cfg.rate_convention as RateConvention) || "CO_EA");
@@ -147,6 +151,8 @@ export function ProjectionsPage() {
         setLoanInsurance(num(cfg.monthly_insurance, 0));
         setLoanExtraMonthly(num(cfg.extra_monthly_payment, 0));
         setLoanLumpSum(0);
+        setLoanCuota(savedCuota);
+        setLoanCuotaTouched(savedCuota > 0);
         setLoanResult(null);
       } else if (selectedAccount.group === "credit_card") {
         setCcBalance(selectedAccount.balance);
@@ -194,6 +200,51 @@ export function ProjectionsPage() {
 
   const currency = selectedAccount?.currency ?? "COP";
 
+  // Refresh calculated cuota default when drivers change (presentation: value comes from API).
+  useEffect(() => {
+    if (activeTab !== "debts" || loanCuotaTouched || loanPrincipal <= 0 || loanMonths < 1) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void computeLoanProjection({
+        principal: loanPrincipal,
+        annual_rate_pct: loanRate,
+        rate_convention: loanConv,
+        remaining_months: loanMonths,
+        monthly_insurance: 0,
+        extra_monthly_payment: 0,
+        method: loanMethod,
+        currency,
+      })
+        .then((res) => {
+          if (!cancelled) {
+            setLoanCuota(res.scheduled_monthly_payment);
+          }
+        })
+        .catch(() => {
+          /* ignore preview failures; Run projection still surfaces errors */
+        });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeTab,
+    currency,
+    loanConv,
+    loanCuotaTouched,
+    loanMethod,
+    loanMonths,
+    loanPrincipal,
+    loanRate,
+  ]);
+
+  const resetLoanCuotaDefault = () => {
+    setLoanCuotaTouched(false);
+  };
+
   const calcMutation = useMutation({
     mutationFn: async () => {
       if (activeTab === "debts") {
@@ -206,9 +257,13 @@ export function ProjectionsPage() {
           extra_monthly_payment: loanExtraMonthly,
           extra_lump_sum: loanLumpSum,
           method: loanMethod,
+          scheduled_monthly_payment: loanCuota > 0 ? loanCuota : null,
           currency,
         });
         setLoanResult(res);
+        if (!loanCuotaTouched) {
+          setLoanCuota(res.scheduled_monthly_payment);
+        }
       } else if (activeTab === "credit_cards") {
         const res = await computeCreditCardProjection({
           balance: ccBalance,
@@ -272,6 +327,7 @@ export function ProjectionsPage() {
               remaining_months: loanMonths,
               monthly_insurance: loanInsurance,
               extra_monthly_payment: loanExtraMonthly,
+              ...(loanCuota > 0 ? { scheduled_monthly_payment: loanCuota } : {}),
             }
           : activeTab === "credit_cards"
             ? {
@@ -435,6 +491,7 @@ export function ProjectionsPage() {
                   rate: loanRate,
                   convention: loanConv,
                   months: loanMonths,
+                  cuota: loanCuota,
                   extra_monthly: loanExtraMonthly,
                 }
               : undefined,
@@ -500,17 +557,24 @@ export function ProjectionsPage() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1">
               <Label className="text-xs">Principal ({currency})</Label>
-              <Input
-                type="number"
+              <MoneyInput
                 value={loanPrincipal}
-                onChange={(e) => setLoanPrincipal(Number(e.target.value))}
+                currency={currency}
+                locale={locale}
+                onValueChange={(value) => {
+                  setLoanPrincipal(value);
+                  resetLoanCuotaDefault();
+                }}
               />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Interest convention</Label>
               <NativeSelect
                 value={loanConv}
-                onChange={(e) => setLoanConv(e.target.value as RateConvention)}
+                onChange={(e) => {
+                  setLoanConv(e.target.value as RateConvention);
+                  resetLoanCuotaDefault();
+                }}
               >
                 {RATE_CONVENTIONS.map((c) => (
                   <option key={c.value} value={c.value}>
@@ -525,7 +589,10 @@ export function ProjectionsPage() {
                 type="number"
                 step="0.01"
                 value={loanRate}
-                onChange={(e) => setLoanRate(Number(e.target.value))}
+                onChange={(e) => {
+                  setLoanRate(Number(e.target.value));
+                  resetLoanCuotaDefault();
+                }}
               />
             </div>
             <div className="space-y-1">
@@ -535,38 +602,79 @@ export function ProjectionsPage() {
                 min={1}
                 max={480}
                 value={loanMonths}
-                onChange={(e) => setLoanMonths(Number(e.target.value))}
+                onChange={(e) => {
+                  setLoanMonths(Number(e.target.value));
+                  resetLoanCuotaDefault();
+                }}
               />
             </div>
             <div className="space-y-1">
+              <Label htmlFor="loan-cuota" className="text-xs">
+                Monthly cuota ({currency})
+              </Label>
+              <MoneyInput
+                id="loan-cuota"
+                value={loanCuota}
+                currency={currency}
+                locale={locale}
+                onValueChange={(value) => {
+                  setLoanCuota(value);
+                  setLoanCuotaTouched(true);
+                }}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Defaults to the calculated payment
+                {loanCuotaTouched ? (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      className="underline underline-offset-2 hover:text-foreground"
+                      onClick={() => {
+                        resetLoanCuotaDefault();
+                      }}
+                    >
+                      Reset to calculated
+                    </button>
+                  </>
+                ) : null}
+              </p>
+            </div>
+            <div className="space-y-1">
               <Label className="text-xs">Monthly insurance ({currency})</Label>
-              <Input
-                type="number"
+              <MoneyInput
                 value={loanInsurance}
-                onChange={(e) => setLoanInsurance(Number(e.target.value))}
+                currency={currency}
+                locale={locale}
+                onValueChange={setLoanInsurance}
               />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Extra monthly payment (abono)</Label>
-              <Input
-                type="number"
+              <MoneyInput
                 value={loanExtraMonthly}
-                onChange={(e) => setLoanExtraMonthly(Number(e.target.value))}
+                currency={currency}
+                locale={locale}
+                onValueChange={setLoanExtraMonthly}
               />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">One-time lump sum (month 1)</Label>
-              <Input
-                type="number"
+              <MoneyInput
                 value={loanLumpSum}
-                onChange={(e) => setLoanLumpSum(Number(e.target.value))}
+                currency={currency}
+                locale={locale}
+                onValueChange={setLoanLumpSum}
               />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Amortization method</Label>
               <NativeSelect
                 value={loanMethod}
-                onChange={(e) => setLoanMethod(e.target.value as AmortizationMethod)}
+                onChange={(e) => {
+                  setLoanMethod(e.target.value as AmortizationMethod);
+                  resetLoanCuotaDefault();
+                }}
               >
                 <option value="french_fixed">French (Fixed cuota)</option>
                 <option value="german_constant_principal">German (Fixed capital)</option>

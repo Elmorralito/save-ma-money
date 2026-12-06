@@ -179,6 +179,36 @@ export async function upsertEmailIngestionConnection(
   return result.data;
 }
 
+export type GmailStatusState = "disabled" | "not_connected" | "ok" | "error";
+
+export type GmailStatusErrorCode =
+  | "client_not_configured"
+  | "token_unreadable"
+  | "invalid_grant"
+  | "api_disabled"
+  | "insufficient_scope"
+  | "auth_failed"
+  | "network_error"
+  | "unknown";
+
+/** Live Gmail reachability; ``state`` is ``ok`` only after the Gmail API accepted the stored token. */
+export type GmailStatus = {
+  state: GmailStatusState;
+  access_enabled: boolean;
+  error_code?: GmailStatusErrorCode | null;
+  message?: string | null;
+  mailbox_email?: string | null;
+  checked_at: string;
+};
+
+/** ``GET /api/v1/ingestion/gmail/status`` — read-only live check of Gmail access and API reachability. */
+export async function getGmailStatus(params: { signal?: AbortSignal } = {}): Promise<GmailStatus> {
+  const result = await apiFetch<GmailStatus>(`${INGESTION_PATH}/gmail/status`, {
+    signal: params.signal,
+  });
+  return result.data;
+}
+
 /** ``POST /api/v1/ingestion/gmail/disconnect`` — clear stored per-user Gmail refresh token. */
 export async function disconnectGmailConnection(): Promise<EmailIngestionConnection> {
   const result = await apiFetch<EmailIngestionConnection>(`${INGESTION_PATH}/gmail/disconnect`, {

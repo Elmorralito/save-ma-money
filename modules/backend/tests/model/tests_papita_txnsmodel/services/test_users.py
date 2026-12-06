@@ -107,7 +107,7 @@ class TestLookupByIdentifier:
 
 
 class TestGetByEmail:
-    """Tests for email lookup used by local Supabase login subject resolution."""
+    """Tests for email lookup used by login and OAuth subject resolution."""
 
     def test_get_by_email_returns_none_for_blank(self, users_service):
         """Blank emails short-circuit without a repository call."""
@@ -189,12 +189,12 @@ class TestVerifyCredentials:
         assert service.verify_credentials("johndoe", "WrongPass1!") is None
 
     @patch.object(UsersService, "ensure_password_manager")
-    def test_verify_credentials_rejects_supabase_user(self, _mock_ensure, users_service):
-        """Supabase-managed rows cannot authenticate via local password verify."""
+    def test_verify_credentials_rejects_passwordless_oauth_user(self, _mock_ensure, users_service):
+        """Passwordless Google OAuth profiles cannot authenticate via password verify."""
         service, repo = users_service
         repo.get_record_from_attributes.return_value = _stored_user(
-            auth_provider="supabase",
             password=None,
+            provider_type=ProviderType.GOOGLE,
         )
 
         assert service.verify_credentials("johndoe", VALID_PASSWORD) is None
@@ -296,7 +296,9 @@ class TestEnsureFromAuthSubject:
         """Inactive rows for the Auth subject must not be upserted back to active."""
         service, repo = users_service
         subject = uuid.uuid4()
-        repo.get_record_by_id.return_value = _stored_user(id=subject, active=False, auth_provider="supabase")
+        repo.get_record_by_id.return_value = _stored_user(
+            id=subject, active=False, provider_type=ProviderType.GOOGLE, password=None
+        )
 
         with pytest.raises(ValueError, match="User is inactive or deleted"):
             service.ensure_from_auth_subject(subject=subject, email="john@example.local")
@@ -316,7 +318,8 @@ class TestEnsureFromAuthSubject:
             id=subject,
             active=False,
             deleted_at=datetime.now(timezone.utc),
-            auth_provider="supabase",
+            provider_type=ProviderType.GOOGLE,
+            password=None,
         )
 
         with pytest.raises(ValueError, match="User is inactive or deleted"):
@@ -335,7 +338,6 @@ class TestEnsureFromAuthSubject:
             id=subject,
             email="john@example.local",
             password=None,
-            auth_provider="supabase",
             display_name=None,
             phone=None,
             provider_type=ProviderType.EMAIL,
@@ -344,7 +346,6 @@ class TestEnsureFromAuthSubject:
             id=subject,
             email="john@example.local",
             password=None,
-            auth_provider="supabase",
             display_name="John Doe",
             phone="+15551212",
             provider_type=ProviderType.GOOGLE,
@@ -376,7 +377,6 @@ class TestEnsureFromAuthSubject:
             id=subject,
             email="john@example.local",
             password=None,
-            auth_provider="supabase",
             display_name="Ada",
             provider_type=ProviderType.GOOGLE,
         )

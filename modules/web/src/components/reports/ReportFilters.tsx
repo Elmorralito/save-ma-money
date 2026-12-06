@@ -1,7 +1,6 @@
 import type { FormEvent } from "react";
 
 import type { SpendingGroupBy } from "@/api/reports";
-import { ScopedAIPanel, ScopedAITrigger, useScopedAIToggle } from "@/components/ai/ScopedAICopilot";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,6 +29,8 @@ type ReportFiltersProps = {
   accounts: readonly AccountOption[];
   availableCurrencies?: readonly string[];
   showGroupBy?: boolean;
+  /** Hide date range + presets (e.g. Debt tab is an as-of-now snapshot). */
+  showDateRange?: boolean;
   maxDays: number | null;
   windowError: string | null;
   isSubmitting?: boolean;
@@ -51,13 +52,13 @@ export function ReportFilters({
   accounts,
   availableCurrencies = [],
   showGroupBy = true,
+  showDateRange = true,
   maxDays,
   windowError,
   isSubmitting = false,
 }: ReportFiltersProps) {
-  const { locale, messages } = useLocale();
+  const { messages } = useLocale();
   const ft = messages.reports.filters;
-  const filtersAi = useScopedAIToggle();
 
   const presetLabels: Record<ReportWindowPreset, string> = {
     this_month: ft.thisMonth,
@@ -88,95 +89,68 @@ export function ReportFilters({
         <div>
           <h2 className="text-sm font-semibold">{ft.title}</h2>
           <p className="text-xs text-muted-foreground">
-            {ft.hintPrefix}
-            {typeof maxDays === "number"
-              ? ` (${ft.maxDaysPrefix} ${String(maxDays)} ${ft.maxDaysSuffix})`
-              : ""}
-            .
+            {showDateRange
+              ? `${ft.hintPrefix}${
+                  typeof maxDays === "number"
+                    ? ` (${ft.maxDaysPrefix} ${String(maxDays)} ${ft.maxDaysSuffix})`
+                    : ""
+                }.`
+              : ft.debtSnapshotNote}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap gap-1" role="group" aria-label={ft.presetsLabel}>
-            {PRESETS.map((preset) => (
-              <Button
-                key={preset.id}
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  applyPreset(preset.id);
-                }}
-              >
-                {presetLabels[preset.id] ?? preset.label}
-              </Button>
-            ))}
-          </div>
+          {showDateRange ? (
+            <div className="flex flex-wrap gap-1" role="group" aria-label={ft.presetsLabel}>
+              {PRESETS.map((preset) => (
+                <Button
+                  key={preset.id}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    applyPreset(preset.id);
+                  }}
+                >
+                  {presetLabels[preset.id] ?? preset.label}
+                </Button>
+              ))}
+            </div>
+          ) : null}
           <Button type="submit" disabled={isSubmitting || windowError !== null}>
             {ft.runReport}
           </Button>
-          <ScopedAITrigger
-            open={filtersAi.open}
-            panelId={filtersAi.panelId}
-            onToggle={filtersAi.toggle}
-          />
         </div>
       </div>
 
-      <ScopedAIPanel
-        id={filtersAi.panelId}
-        open={filtersAi.open}
-        onClose={filtersAi.close}
-        module="reports"
-        view="filters"
-        control="report-filters"
-        title={ft.title}
-        currency={value.currency || undefined}
-        surfaceContext={{
-          start_date: value.startDate,
-          end_date: value.endDate,
-          account_id: value.accountId || null,
-          currency: value.currency || null,
-          group_by: showGroupBy ? value.groupBy : null,
-          max_window_days: maxDays,
-        }}
-        suggestedPrompts={
-          locale === "es-CO"
-            ? [
-                "¿Qué período conviene analizar según mis datos actuales?",
-                "¿Cómo cambia el análisis al filtrar por moneda o cuenta específica?",
-              ]
-            : [
-                "Which date window makes the most sense for analyzing my current trends?",
-                "How does filtering by account or currency scope these metrics?",
-              ]
-        }
-      />
-
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="space-y-1.5">
-          <Label htmlFor="report-start-date">{ft.startDate}</Label>
-          <Input
-            id="report-start-date"
-            type="date"
-            required
-            value={value.startDate}
-            onChange={(event) => {
-              onChange({ ...value, startDate: event.target.value });
-            }}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="report-end-date">{ft.endDate}</Label>
-          <Input
-            id="report-end-date"
-            type="date"
-            required
-            value={value.endDate}
-            onChange={(event) => {
-              onChange({ ...value, endDate: event.target.value });
-            }}
-          />
-        </div>
+        {showDateRange ? (
+          <>
+            <div className="space-y-1.5">
+              <Label htmlFor="report-start-date">{ft.startDate}</Label>
+              <Input
+                id="report-start-date"
+                type="date"
+                required
+                value={value.startDate}
+                onChange={(event) => {
+                  onChange({ ...value, startDate: event.target.value });
+                }}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="report-end-date">{ft.endDate}</Label>
+              <Input
+                id="report-end-date"
+                type="date"
+                required
+                value={value.endDate}
+                onChange={(event) => {
+                  onChange({ ...value, endDate: event.target.value });
+                }}
+              />
+            </div>
+          </>
+        ) : null}
         <div className="space-y-1.5">
           <Label htmlFor="report-currency">{ft.currency}</Label>
           <NativeSelect

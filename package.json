@@ -18,5 +18,16 @@
     "web:test:e2e": "pnpm --filter @papita/web test:e2e",
     "web:lhci": "pnpm --filter @papita/web lhci",
     "web:audit": "pnpm --filter @papita/web run audit"
+  },
+  "pnpm": {
+    "overrides": {
+      "cross-spawn": "^7.1.0",
+      "qs": "^6.16.2",
+      "body-parser": "^1.20.9",
+      "proxy-addr": "^2.0.8",
+      "ip-address": "^10.7.4",
+      "brace-expansion@^1": "^1.1.21",
+      "js-yaml@^4.2.0": "^4.3.2"
+    }
   }
 }

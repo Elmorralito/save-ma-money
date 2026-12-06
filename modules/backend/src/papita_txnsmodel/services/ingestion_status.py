@@ -32,8 +32,13 @@ _MAX_SENDER_LEN = 255
 _MAX_SUBJECT_LEN = 120
 _MAX_LABEL_LEN = 128
 _MAX_LOOKBACK_HOURS = 720
-# Reject nested quantifiers, backreferences, and lookbehinds that can trigger ReDoS.
-_UNSAFE_REGEX_RE = re.compile(r"(?:\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)\s*(?:[+*?]|\{\d+,\d*\})|\\[1-9]|\(\?<[=!])")
+# Reject nested quantifiers, repeated alternations, backreferences, and lookbehinds that can trigger
+# ReDoS. Heuristic only: the API also evaluates user patterns with a timeout.
+_UNSAFE_REGEX_RE = re.compile(
+    r"(?:\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)\s*(?:[+*?]|\{\d+,\d*\})"
+    r"|\([^)]*\|[^)]*\)\s*(?:[+*]|\{\d+,\d*\})"
+    r"|\\[1-9]|\(\?<[=!])"
+)
 
 
 def _validate_parsing_rules(rules: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -427,6 +432,29 @@ class IngestionConnectionService(BaseService):
         self._connection_repository.upsert_record(disabled, owner=owner, **kwargs)
         self.delete(obj=disabled, owner=owner, hard=False, **kwargs)
         return True
+
+    def list_gmail_enabled_connections(
+        self,
+        *,
+        provider: str = "email",
+        flow_name: str = "papita-email-ingestion",
+        **kwargs,
+    ) -> list[IngestionConnectionDTO]:
+        """List Gmail connections the hourly orchestrator should consider.
+
+        Cross-tenant by design. Do not call this from an owner-scoped API route.
+
+        Args:
+            provider: Connection provider key.
+            flow_name: Ingestion flow name.
+            **kwargs: Forwarded to the repository query.
+
+        Returns:
+            Enabled connections that have a stored Gmail refresh token.
+        """
+        if self._connection_repository is None:
+            raise RuntimeError("Ingestion connection repository is not initialized")
+        return self._connection_repository.list_gmail_enabled(provider=provider, flow_name=flow_name, **kwargs)
 
     def list_connections(self, *, owner: UsersDTO, **kwargs) -> list[IngestionConnectionDTO]:
         """Return active connections for the owner, newest first."""

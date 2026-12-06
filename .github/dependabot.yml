@@ -36,7 +36,7 @@ updates:
       python-backend:
         patterns:
           - "*"
-    # supabase-py pins httpx <0.29; drop this when upstream allows httpx 0.29+
+    # httpx minor/major bumps are held back until the API test suite is verified against them
     ignore:
       - dependency-name: httpx
         update-types:

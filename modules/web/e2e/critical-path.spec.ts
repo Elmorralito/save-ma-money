@@ -105,6 +105,12 @@ test.describe("critical path", () => {
     // Local Compose may 429 under burst traffic — CI disables API rate limits.
     await page.getByRole("link", { name: "Reports", exact: true }).click();
     await page.getByRole("heading", { name: "Reports" }).waitFor();
+    // The date filters sit in a <details> disclosure that is collapsed by default; open it first.
+    await page
+      .locator("details")
+      .filter({ has: page.locator("#report-start-date") })
+      .locator("summary")
+      .click();
     await page.locator("#report-start-date").fill("2026-01-01");
     await page.locator("#report-end-date").fill(today);
     await page.getByRole("button", { name: "Run report" }).click();
@@ -113,13 +119,17 @@ test.describe("critical path", () => {
     });
 
     await page.getByRole("tab", { name: "Spending" }).click();
-    const spending = page.locator('section[aria-label="Spending report"]');
+    const spending = page.locator('section[aria-label="Spending breakdown"]');
     let reportReady = false;
     for (let attempt = 0; attempt < 6; attempt += 1) {
       await page.getByRole("button", { name: "Run report" }).click();
-      await expect(spending.getByRole("heading", { name: "Spending" })).toBeVisible({
-        timeout: 15_000,
-      });
+      // Wait for either the loaded spending total or an error alert; the loop below handles both.
+      await spending
+        .getByText("Total spending")
+        .or(spending.getByRole("alert"))
+        .first()
+        .waitFor({ timeout: 15_000 })
+        .catch(() => undefined);
       if (
         await spending
           .getByText("Total spending")
@@ -146,7 +156,8 @@ test.describe("critical path", () => {
     }
     expect(reportReady, "Spending report did not load after retries").toBe(true);
     // API spending breakdown keys categories by id (name resolution is presentation-follow-on).
-    await expect(spending.getByText(seed.categoryIds.expense)).toBeVisible();
+    // The category id appears in more than one breakdown cell; checking the first match is enough here.
+    await expect(spending.getByText(seed.categoryIds.expense).first()).toBeVisible();
     await expect(spending.getByText("Total spending")).toBeVisible();
     await expect(spending.getByText(expenseDesc)).toHaveCount(0); // aggregates only
     await expect(spending.locator("tbody tr").first()).toBeVisible();

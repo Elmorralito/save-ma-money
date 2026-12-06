@@ -12,7 +12,7 @@ This package is presentation-only. Domain rules stay in `papita_txnsmodel` behin
 
 - [x] Feature CRUD UX lives only in the shipped screen modules (no parallel screen scopes under this issue)
 - [x] No TypeScript port of `papita_txnsmodel.services.*` (no password hashing, ledger aggregation, or tenant-ownership rules beyond HTTP mapping)
-- [x] Auth remains BFF HttpOnly cookies + Supabase IdP; Bearer is for smokes/token clients only
+- [x] Auth is self-hosted (HttpOnly cookie + Google sign-in); Bearer is for smokes/token clients only
 - [x] Spot-check greps under `modules/web` (ignore generated `src/types/api.d.ts` / OpenAPI docstrings): `UsersService`, `bcrypt`/`argon`/`hashPassword`, client-side double-entry / balance aggregation, `class *Service` mirroring model services — **pass** (UI copy may warn _against_ client double-entry)
 
 ## Prerequisites
@@ -120,82 +120,48 @@ The SPA expects a stable PPT-044 discovery id (default `ppt-044`) via public env
 
 Helpers: `evaluateBreakingChangesGuard`, `resolveExpectedBreakingChangesId`, `observedBreakingChangesId` in `src/api/contract.ts`. Feature code must use these instead of ad-hoc header reads.
 
-## BFF cookie auth (PPT-049 / #115)
+## Cookie auth
 
-| Piece         | Location                                                               | Notes                                                                                   |
-| ------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| BFF routes    | `POST/GET /api/v1/bff/auth/*`                                          | login, register, session, refresh, logout, OAuth start/callback                         |
-| Cookie        | `papita_sid`                                                           | HttpOnly, `SameSite=Lax`, `Path=/api`, `Secure` when not DEBUG                          |
-| CSRF          | `X-Papita-CSRF`                                                        | Required on cookie-authenticated mutations; token from login/session JSON (memory only) |
-| SPA routes    | `/login`, `/register`, `/check-email`, `/auth/confirm`, feature routes | `RequireAuth` + `AppLayout`; anonymous users redirect to login                          |
-| Session query | `queryKeys.auth.session()`                                             | Bootstrap via `GET /bff/auth/session`                                                   |
+Authentication is self-hosted: the API issues HS256 JWTs for email + password login and for Google sign-in. The SPA never stores tokens in JS-readable storage.
 
-### Google / GitHub OAuth (operator guide)
+| Piece         | Location                              | Notes                                                            |
+| ------------- | ------------------------------------- | ---------------------------------------------------------------- |
+| Auth routes   | `/api/v1/auth/*`                      | `register`, `login`, `me`, `logout`, Google OAuth start/callback |
+| Cookie        | `papita_access_token`                 | HttpOnly, `SameSite=Lax`, `Path=/api`, `Secure` when not DEBUG   |
+| SPA routes    | `/login`, `/register`, feature routes | `RequireAuth` + `AppLayout`; anonymous users redirect to login   |
+| Session query | `queryKeys.auth.session()`            | Bootstrap via `GET /api/v1/auth/me`                              |
 
-Start-to-end setup (Google Cloud / GitHub OAuth App → Supabase Providers → Redirect URLs → local `ALLOWED_ORIGINS` → smoke test):
+### Google sign-in (operator guide)
 
-**[`docs/oauth-supabase-setup.md`](./docs/oauth-supabase-setup.md)**
+Google Cloud OAuth client → `GOOGLE_OAUTH_*` env → redirect URIs → smoke test:
 
-SPA buttons navigate to `GET /api/v1/bff/auth/oauth/{google|github}` (full page, not `fetch`). Callback sets HttpOnly `papita_sid` and never returns JWTs to JavaScript.
+**[`docs/oauth-google-setup.md`](./docs/oauth-google-setup.md)**
+
+The button navigates to `GET /api/v1/auth/oauth/google?follow=true` (full page, not `fetch`). The callback sets the HttpOnly cookie and never returns a JWT to JavaScript.
 
 **Threat model (short):**
 
-- **XSS:** HttpOnly session cookie is not readable from JS, so stolen XSS cannot exfiltrate JWTs from storage. Treat XSS as still critical (CSRF token + UI state are reachable). Prefer CSP / dependency hygiene.
-- **CSRF:** SameSite=Lax plus required `X-Papita-CSRF` on unsafe methods when the session cookie is present (Bearer token clients are exempt). Login/register/resend-confirmation are CSRF-exempt (anonymous).
-- **Phishing / resend abuse:** Confirmation resend is rate-limited with the auth register IP bucket and surfaces SMTP **429** via `formatApiError`; responses soft-succeed for unknown emails (anti-enumeration).
-- **Token clients:** `make auth-smoke` and direct `Authorization: Bearer` against `/api/v1/auth/*` still work; they coexist with BFF cookies.
+- **XSS:** an HttpOnly cookie is not readable from JS, so XSS cannot exfiltrate the JWT from storage. Treat XSS as still critical; prefer CSP and dependency hygiene.
+- **CSRF:** `SameSite=Lax` cookie; Bearer token clients (`Authorization: Bearer`) coexist with the cookie.
+- **OAuth:** PKCE (S256) + single-use `state`; only Google accounts with a verified email can sign in; `return_to` is allowlisted to known SPA paths.
 
-### BFF session durability vs Redis (PPT-059 / #124)
+**Local smoke:** `make api-up` then `make web-dev` — open `/login`, sign in with email/password or Google, confirm `/` shows session + contract probes.
 
-Server-side cookie → token bindings live in API `BffSessionStore` (**not** the JWT denylist `SessionStore`). Redis foundation is PPT-043 ([#83](https://github.com/Elmorralito/save-ma-money/issues/83)); this contract locks when memory is OK vs when Redis is required. Compose/nginx packaging that must keep Redis for durable BFF sessions: § [nginx Compose packaging](#nginx-compose-packaging-ppt-057--122). Full API matrix: [`modules/api/README.md`](../api/README.md) § Workers vs Redis and § Redis.
+**Auth smoke:** `scripts/auth_smoke.sh` exercises Bearer `/auth/*` (register → login → `/auth/me`).
 
-| Mode                                              | `REDIS_ENABLED`   | Workers | BFF session store                                | Notes                                                                                  |
-| ------------------------------------------------- | ----------------- | ------- | ------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Local unit tests / solo host uvicorn              | `false`           | 1       | Process **memory**                               | OK for B0 DX; sessions die on process restart and are **not** shared across workers    |
-| Local Compose (`make api-up`)                     | `true` (default)  | 1       | Redis key `papita:{PAPITA_ENV}:bff:session:{id}` | Preferred local path; Compose wires `redis://redis:6379/0`                             |
-| Staging / production                              | `true` (required) | 1+      | Redis (same key shape)                           | **Fail-closed** when Redis is required/missing — do not rely on memory for SPA cookies |
-| Any env with `--workers N` (N>1) or multi-replica | Must be `true`    | N       | Redis **required**                               | Memory sessions are process-local → lost/sticky logins across workers                  |
+### Auth edge cases
 
-**Denylist ≠ BFF map:** logout/revocation uses `papita:{env}:jwt:denylist:{sha256(token)}`. BFF cookie bindings use `papita:{env}:bff:session:{session_id}`. Never reuse denylist helpers for browser sessions (or the reverse).
-
-**Fail policy:** when Redis is required (`REDIS_ENABLED=true`), `BffSessionStore` is **fail closed** (no silent process-memory fallback) → HTTP **503** `BFF session store unavailable`. Operators must run Redis for Compose and staging SPA cookies. Cache/rate-limit remain fail-open; JWT denylist also fails closed — see API Redis docs.
-
-**Local smoke:** `make api-up` then `make web-dev` — open `/login`, sign in (local HS256 or Supabase), confirm `/` shows session + contract probes. Compose defaults to Redis-backed BFF sessions; with `REDIS_ENABLED=false` (single worker only) memory is acceptable for solo local DX.
-
-**Auth smoke note:** `make auth-smoke` exercises **Bearer** `/auth/*` (JWT path), not the HttpOnly `papita_sid` map. It remains valid alongside BFF; it does **not** prove Redis BFF durability. For cookie durability, sign in via the SPA (or call `/api/v1/bff/auth/*`) against a Redis-enabled API.
-
-### Email confirm redirect (PPT-068 / #139)
-
-Same-origin landing: **`/auth/confirm`**. Configure the Supabase project:
-
-| Setting                  | Local Vite                                                             | Compose nginx (`make web-up`)                                 |
-| ------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Site URL / Redirect URLs | `http://localhost:5173/auth/confirm`                                   | `http://localhost:<web-port>/auth/confirm` (and staging host) |
-| API `ALLOWED_ORIGINS`    | Include `http://localhost:5173` so resend may pass `email_redirect_to` | Include the nginx SPA origin                                  |
-
-The landing page never writes tokens from query/hash into JS storage; it clears the hash and sends the user to `/login` for a BFF cookie session.
-
-**OAuth IdP-verified email (narrow):** Google/GitHub via BFF OAuth (`/api/v1/bff/auth/oauth/*`) treat the IdP email as already verified — do **not** require a second password-signup confirmation gate on the SPA. Password signup remains the confirm-email path above.
-
-**`make auth-smoke` coexistence (confirm-email ON):** use a **already-confirmed** Supabase test user, or run smoke with `AUTH_PROVIDER=local` (confirm-N/A). Do not point auth-smoke at an unconfirmed password user — Bearer login will correctly fail with `email_not_confirmed`. Admin auto-confirm (`AUTH_AUTO_CONFIRM_EMAIL`) is for local DX only, not staging/prod.
-
-## Supabase auth edge-case matrix (PPT-060 / #125)
-
-MVP vs deferred for Supabase Auth behind the BFF. Cookie posture above is unchanged — SPA never stores JWTs. Local DX (Confirm email / `AUTH_AUTO_CONFIRM_EMAIL`) is documented in [`modules/api/README.md`](../api/README.md) (Authentication) and [`environments/local/.env.example`](../../environments/local/.env.example).
-
-| Flow                                    | Decision           | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| --------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Email + password register/login via BFF | **MVP**            | Primary path (`/login`, `/register` → `/api/v1/bff/auth/*`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Email confirmation required by Supabase | **MVP product UX** | **Local/B0:** Confirm email OFF in the Supabase dashboard **or** Admin auto-confirm when `PAPITA_ENV=local` (`AUTH_AUTO_CONFIRM_EMAIL`, service role). **Staging/prod:** Confirm email **ON**; `AUTH_AUTO_CONFIRM_EMAIL` defaults off outside local. Register returns `email_confirmation_required` and SPA shows `/check-email` (no `papita_sid`). Unconfirmed login maps to allowlisted `"Email not confirmed"` + `X-Papita-Error-Code: email_not_confirmed`. Resend via `POST /api/v1/bff/auth/resend-confirmation` (CSRF-exempt; register rate-limit; optional allowlisted `email_redirect_to`). Confirm landing: SPA `/auth/confirm` (never stores JWTs from the URL). |
-| Password reset / forgot password        | **Defer**          | No in-app reset UI or BFF route. Operators recover accounts via the Supabase Auth dashboard (or project recovery email) until a future issue.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Magic link / OTP                        | **Defer**          | Not part of the BFF SPA contract.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| OAuth/SSO buttons                       | **MVP** (BFF)      | Login/Register → BFF OAuth; IdP-verified email (no duplicate confirm gate). Full setup: [`docs/oauth-supabase-setup.md`](./docs/oauth-supabase-setup.md). Bearer `/auth/oauth/*` remains for token clients only.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Auth rate-limit **429**                 | **MVP**            | App limiter + Supabase SMTP 429 map to allowlisted `detail`; SPA shows them through `formatApiError` (including `Retry-After`) on login/register/resend — not a silent failure.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Flow                              | Decision  | Behavior                                                                                  |
+| --------------------------------- | --------- | ----------------------------------------------------------------------------------------- |
+| Email + password register / login | **MVP**   | `/login`, `/register` → `/api/v1/auth/*`; accounts are usable immediately (no email gate) |
+| Google sign-in                    | **MVP**   | Login/Register → Google OAuth; verified Google email is required                          |
+| Password reset / forgot password  | **Defer** | No in-app reset UI or route                                                               |
+| Magic link / OTP                  | **Defer** | Not part of the SPA contract                                                              |
+| Auth rate-limit **429**           | **MVP**   | Surfaced through `formatApiError` (including `Retry-After`) on login/register             |
 
 ### Playwright assumptions
 
-- Default E2E / B0 path uses a **confirmed** (or confirm-N/A) user: CI `AUTH_PROVIDER=local`, or local Supabase with Confirm email OFF / Admin auto-confirm so register → login succeeds without inbox access.
-- Unconfirmed-user journeys (`/check-email`, resend, `/auth/confirm`) are covered at **unit** level; do not write Playwright that depends on confirmation email delivery / SMTP.
+- Default E2E / B0 path uses `AUTH_PROVIDER=local` so register → login succeeds without inbox access.
 - Auth **429** is covered at unit level (mapper + login/register pages); e2e rate-limit is optional later.
 - **Fixture SSOT:** [E2E fixtures](#e2e-fixtures-ppt-061--126) below. `globalSetup` must call `make web-e2e-seed` (do not invent a second SQL seed).
 
@@ -210,7 +176,7 @@ MVP vs deferred for Supabase Auth behind the BFF. Cookie posture above is unchan
 | Artifact    | `modules/web/e2e/.auth/seed.json`                                | **Gitignored** — email/password + IDs for Playwright                  |
 | Make / pnpm | `make web-e2e-seed` / `pnpm web:seed-e2e`                        | Requires healthy API (`make api-all`)                                 |
 
-**Why not B/C:** Seed logic must not live only inside Playwright (harder to run standalone). SQL fixtures bypass API validation and do not create auth users correctly for local/Supabase.
+**Why not B/C:** Seed logic must not live only inside Playwright (harder to run standalone). SQL fixtures bypass API validation and do not create auth users correctly.
 
 **Seed contract (owner-scoped, `E2E ` name prefix):**
 
@@ -232,9 +198,9 @@ pnpm web:seed-e2e              # same as make (honors RESET=1 env)
 
 `RESET=1` does **not** soft-delete categories — same-name create after soft-delete can return a phantom 201 against the unique tombstone. Full wipe: new `E2E_USER_EMAIL` or Compose volume reset.
 
-**Env (optional):** `E2E_API_BASE`, `E2E_USER_EMAIL`, `E2E_USER_PASSWORD`, `E2E_USER_USERNAME`, `E2E_SEED_OUT`, `E2E_SKIP_REGISTER=1` (pre-provisioned Supabase user — skip register, login only).
+**Env (optional):** `E2E_API_BASE`, `E2E_USER_EMAIL`, `E2E_USER_PASSWORD`, `E2E_USER_USERNAME`, `E2E_SEED_OUT`, `E2E_SKIP_REGISTER=1` (pre-provisioned user — skip register, login only).
 
-**Auth modes:** Prefer `AUTH_PROVIDER=local` for B0 / CI E2E (no Supabase secrets). Bearer path seeds domain data; Playwright still logs in via BFF cookies in the browser. Token clients (`make auth-smoke`) coexist unchanged.
+**Auth modes:** Prefer `AUTH_PROVIDER=local` for B0 / CI E2E (no external auth secrets). Bearer path seeds domain data; Playwright still logs in via BFF cookies in the browser. Token clients (`make auth-smoke`) coexist unchanged.
 
 **CI placement:** Keep PR [`web-ci.yml`](../../.github/workflows/web-ci.yml) Node-only (lint, Vitest+coverage, audit soft-gate, build). Compose seed + Playwright + Lighthouse run in [`web-e2e.yml`](../../.github/workflows/web-e2e.yml) (nightly / `workflow_dispatch` / PRs that touch `e2e/` or seed scripts).
 
@@ -299,7 +265,7 @@ Deferred polish (not blockers): full screen-reader scripted journeys, mobile nat
 | Check                     | Status / owner                                                                                                            |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | No JWT in WebStorage      | Enforced by design + unit/e2e asserts                                                                                     |
-| Cookie flags              | API BFF: `papita_sid` HttpOnly, `SameSite=Lax`, `Path=/api`, `Secure` when not DEBUG (see BFF section)                    |
+| Cookie flags              | API BFF: `papita_access_token` HttpOnly, `SameSite=Lax`, `Path=/api`, `Secure` when not DEBUG (see Cookie auth section)   |
 | CSRF                      | `X-Papita-CSRF` from memory (`src/api/csrf.ts`)                                                                           |
 | `pnpm audit` / Dependabot | `make web-audit`; Dependabot ecosystem `npm` dir `modules/web` (`npm-web` group)                                          |
 | gitleaks / `VITE_*`       | Never put secrets in `VITE_*`; repo gitleaks workflow scans PRs                                                           |
@@ -334,10 +300,10 @@ Primary deploy path is **nginx in Compose** (not Vercel/Netlify/S3). Multi-stage
 | Day-to-day DX     | `make api-all` + `make web-dev` | Vite `:5173` (proxy → `:8000`)  | Hot reload, feature work                     |
 | Packaging / smoke | `make web-up`                   | nginx `WEB_PORT` (default 3000) | Validate prod-shaped same-origin BFF cookies |
 
-Cookie notes (aligned with [BFF section](#bff-cookie-auth-ppt-049--115)):
+Cookie notes (aligned with [Cookie auth section](#cookie-auth)):
 
 - Browser talks only to nginx; `/api` is same-origin → no brittle cross-site cookie CORS.
-- `papita_sid` remains HttpOnly, `SameSite=Lax`, `Path=/api`; nginx must not rewrite cookie Path.
+- `papita_access_token` remains HttpOnly, `SameSite=Lax`, `Path=/api`; nginx must not rewrite cookie Path.
 - Staging/prod: set `ALLOWED_ORIGINS` to the **web** origin(s); never `*` with credentials. Redis required in the stack (no memory BFF fallback).
 
 ### CSP (nginx)

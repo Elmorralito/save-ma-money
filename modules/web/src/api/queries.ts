@@ -4,6 +4,7 @@ import { getAccount, listAccounts, type ListAccountsParams } from "@/api/account
 import { getCategory, listCategories, type ListCategoriesParams } from "@/api/categories";
 import { getHealth, getHealthLive } from "@/api/health";
 import {
+  getGmailStatus,
   getLatestIngestionRun,
   listIngestionConnections,
   listIngestionRuns,
@@ -293,6 +294,19 @@ export function latestIngestionRunQueryOptions(
   return queryOptions({
     queryKey: queryKeys.ingestion.latestRun(latestIngestionRunFilters(params)),
     queryFn: ({ signal }) => getLatestIngestionRun({ ...params, signal }),
+  });
+}
+
+/**
+ * Shared query definition for ``GET /ingestion/gmail/status``.
+ *
+ * The probe calls Google, so callers should poll sparingly; staleness keeps tab switches cheap.
+ */
+export function gmailStatusQueryOptions() {
+  return queryOptions({
+    queryKey: queryKeys.ingestion.gmailStatus(),
+    queryFn: ({ signal }) => getGmailStatus({ signal }),
+    staleTime: 60_000,
   });
 }
 

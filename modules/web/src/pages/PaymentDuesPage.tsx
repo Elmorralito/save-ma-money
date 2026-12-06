@@ -18,6 +18,7 @@ import {
   categoriesListQueryOptions,
   transactionTemplatesListQueryOptions,
   transactionsListQueryOptions,
+  upcomingDuesQueryOptions,
 } from "@/api/queries";
 import {
   clearTemplatePaid,
@@ -60,10 +61,12 @@ import { useLocale } from "@/i18n/LocaleProvider";
 import { formatApiError } from "@/lib/formatApiError";
 import { formatDate } from "@/lib/formatDate";
 import { formatMoney } from "@/lib/formatMoney";
+import { cn } from "@/lib/utils";
 import type { TransactionTemplateResponse } from "@/types/domain";
 
 const CATEGORY_PICKER_PARAMS = { limit: 100, skip: 0 } as const;
 const RECENT_TXNS_PARAMS = { limit: 100, skip: 0, exclude_transfer: true } as const;
+const UPCOMING_DUES_PARAMS = { window_days: 45, include_paid: true } as const;
 
 type DueSortKey = "name" | "schedule" | "amount" | "remind";
 
@@ -96,6 +99,25 @@ function scheduleCadenceLabel(
   return `${labels.monthlyDayPrefix} ${String(template.planned_day)}`;
 }
 
+function todayIsoDate(): string {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+}
+
+function dueUrgencyBadge(
+  dueDateIso: string,
+  labels: { overdue: string; dueToday: string },
+): { label: string; className: string } | null {
+  const todayIso = todayIsoDate();
+  if (dueDateIso < todayIso) {
+    return { label: labels.overdue, className: "bg-destructive/15 text-destructive" };
+  }
+  if (dueDateIso === todayIso) {
+    return { label: labels.dueToday, className: "bg-warning-soft text-warning" };
+  }
+  return null;
+}
+
 export function PaymentDuesPage() {
   const queryClient = useQueryClient();
   const { locale, messages } = useLocale();
@@ -110,6 +132,7 @@ export function PaymentDuesPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<TransactionTemplateResponse | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TransactionTemplateResponse | null>(null);
+  const [confirmMarkPaid, setConfirmMarkPaid] = useState<TransactionTemplateResponse | null>(null);
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [activeOnly, setActiveOnly] = useState(true);
@@ -132,10 +155,12 @@ export function PaymentDuesPage() {
   const categoriesQuery = useQuery(categoriesListQueryOptions(CATEGORY_PICKER_PARAMS));
   const accountsQuery = useQuery(accountsListQueryOptions(CATEGORY_PICKER_PARAMS));
   const transactionsQuery = useQuery(transactionsListQueryOptions(RECENT_TXNS_PARAMS));
+  const upcomingDuesQuery = useQuery(upcomingDuesQueryOptions(UPCOMING_DUES_PARAMS));
   const rawItems = listQuery.data?.items ?? [];
   const categories = categoriesQuery.data?.items ?? [];
   const accounts = accountsQuery.data?.items ?? [];
   const transactions = transactionsQuery.data?.items ?? [];
+  const upcomingDues = upcomingDuesQuery.data?.items ?? [];
 
   const accountById = useMemo(() => {
     const map = new Map<string, { id: string; name: string; currency: string }>();
@@ -195,6 +220,16 @@ export function PaymentDuesPage() {
     return map;
   }, [transactions]);
 
+  const paidByTemplateId = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const due of upcomingDues) {
+      if (due.is_paid) {
+        map.set(due.template.id, true);
+      }
+    }
+    return map;
+  }, [upcomingDues]);
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return rawItems;
@@ -231,7 +266,20 @@ export function PaymentDuesPage() {
         markPaid: true,
         transactionId: txn.id,
       });
-      toast.success(pt.markedPaidToast);
+      const confirmed = confirmMarkPaid;
+      const currency =
+        (confirmed?.from_account_id
+          ? accountById.get(confirmed.from_account_id)?.currency
+          : null) ??
+        txn.currency ??
+        "COP";
+      toast.success(
+        `${confirmed?.name ?? pt.markedPaidToast} · ${formatMoney(
+          confirmed?.planned_amount ?? txn.amount,
+          currency,
+        )} · ${pt.markedPaidToast}`,
+      );
+      setConfirmMarkPaid(null);
     },
     onError: (err: unknown) => {
       toast.error(formatApiError(err));
@@ -264,8 +312,9 @@ export function PaymentDuesPage() {
     },
   });
 
-  const actionPending =
-    markPaidMutation.isPending || clearPaidMutation.isPending || deleteMutation.isPending;
+  const deletePending = deleteMutation.isPending;
+  const markPaidPendingId = markPaidMutation.isPending ? markPaidMutation.variables : null;
+  const clearPaidPendingId = clearPaidMutation.isPending ? clearPaidMutation.variables : null;
 
   function clearFilters() {
     setSearch("");
@@ -458,6 +507,15 @@ export function PaymentDuesPage() {
                 const categoryName = categoryNameById.get(template.category_id);
                 const wired = wiredTxnsByTemplateId.get(template.id);
                 const markerTags = (template.tags ?? []).filter((t) => t !== "imported");
+                const dueIso = currentMonthDueDateIso(template);
+                const urgency = dueUrgencyBadge(dueIso, pt);
+                const isPaidThisPeriod = paidByTemplateId.get(template.id) === true;
+                const amountMismatch =
+                  wired !== undefined &&
+                  Math.abs(wired.latest.amount - template.planned_amount) > 0.009;
+                const rowMarkPending = markPaidPendingId === template.id;
+                const rowClearPending = clearPaidPendingId === template.id;
+                const rowBusy = rowMarkPending || rowClearPending || deletePending;
 
                 return (
                   <TableRow key={template.id}>
@@ -471,9 +529,25 @@ export function PaymentDuesPage() {
                     </TableCell>
                     <TableCell>
                       <div className="space-y-0.5">
-                        <p className="font-medium tabular-nums text-foreground">
-                          {formatDate(currentMonthDueDateIso(template))}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-medium tabular-nums text-foreground">
+                            {formatDate(dueIso)}
+                          </p>
+                          {isPaidThisPeriod ? (
+                            <span className="inline-flex rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                              {pt.paidThisPeriod}
+                            </span>
+                          ) : urgency ? (
+                            <span
+                              className={cn(
+                                "inline-flex rounded-full px-2 py-0.5 text-xs font-medium",
+                                urgency.className,
+                              )}
+                            >
+                              {urgency.label}
+                            </span>
+                          ) : null}
+                        </div>
                         <p className="text-xs text-muted-foreground">
                           {scheduleCadenceLabel(template, pt)}
                           {template.remind_days_before !== null &&
@@ -503,7 +577,7 @@ export function PaymentDuesPage() {
                             {markerTags.slice(0, 4).map((tag) => (
                               <span
                                 key={tag}
-                                className="inline-flex rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+                                className="inline-flex rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-muted-foreground"
                               >
                                 {tag}
                               </span>
@@ -514,21 +588,28 @@ export function PaymentDuesPage() {
                     </TableCell>
                     <TableCell>
                       {wired ? (
-                        <Link
-                          to="/transactions"
-                          className="group inline-flex flex-col gap-0.5 text-xs hover:text-primary"
-                        >
-                          <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
-                            {formatMoney(wired.latest.amount, wired.latest.currency)}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-muted-foreground">
-                            <Link2 aria-hidden="true" className="size-3 shrink-0" />
-                            {wired.latest.date ? formatDate(wired.latest.date) : pt.recent} ·{" "}
-                            {wired.count}{" "}
-                            {wired.count === 1 ? pt.paymentSingular : pt.paymentPlural}
-                          </span>
-                        </Link>
+                        <div className="space-y-0.5">
+                          <Link
+                            to="/transactions"
+                            className="group inline-flex flex-col gap-0.5 text-xs hover:text-primary"
+                          >
+                            <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                              <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+                              {formatMoney(wired.latest.amount, wired.latest.currency)}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-muted-foreground">
+                              <Link2 aria-hidden="true" className="size-3 shrink-0" />
+                              {wired.latest.date ? formatDate(wired.latest.date) : pt.recent} ·{" "}
+                              {wired.count}{" "}
+                              {wired.count === 1 ? pt.paymentSingular : pt.paymentPlural}
+                            </span>
+                          </Link>
+                          {amountMismatch ? (
+                            <p className="text-xs text-amber-700 dark:text-amber-400">
+                              {pt.amountMismatchHint}
+                            </p>
+                          ) : null}
+                        </div>
                       ) : (
                         <span className="text-xs text-muted-foreground">{pt.noWiredPayments}</span>
                       )}
@@ -538,29 +619,33 @@ export function PaymentDuesPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        <DueActionButton
-                          icon={CircleCheckBig}
-                          label={pt.markPaid}
-                          tone="emerald"
-                          disabled={actionPending}
-                          onClick={() => {
-                            markPaidMutation.mutate(template.id);
-                          }}
-                        />
-                        <DueActionButton
-                          icon={RotateCcw}
-                          label={pt.clearPaidStatus}
-                          tone="amber"
-                          disabled={actionPending}
-                          onClick={() => {
-                            clearPaidMutation.mutate(template.id);
-                          }}
-                        />
+                        {!isPaidThisPeriod ? (
+                          <DueActionButton
+                            icon={CircleCheckBig}
+                            label={pt.markPaid}
+                            tone="emerald"
+                            disabled={rowBusy}
+                            onClick={() => {
+                              setConfirmMarkPaid(template);
+                            }}
+                          />
+                        ) : null}
+                        {isPaidThisPeriod ? (
+                          <DueActionButton
+                            icon={RotateCcw}
+                            label={pt.clearPaidStatus}
+                            tone="amber"
+                            disabled={rowBusy}
+                            onClick={() => {
+                              clearPaidMutation.mutate(template.id);
+                            }}
+                          />
+                        ) : null}
                         <DueActionButton
                           icon={Pencil}
                           label={pt.editPaymentDue}
                           tone="sky"
-                          disabled={actionPending}
+                          disabled={rowBusy}
                           onClick={() => {
                             setEditTarget(template);
                           }}
@@ -569,7 +654,7 @@ export function PaymentDuesPage() {
                           icon={Trash2}
                           label={pt.deletePaymentDue}
                           tone="rose"
-                          disabled={actionPending}
+                          disabled={rowBusy}
                           onClick={() => {
                             setDeleteTarget(template);
                           }}
@@ -606,6 +691,58 @@ export function PaymentDuesPage() {
         mode="edit"
         template={editTarget}
       />
+
+      <Dialog
+        open={confirmMarkPaid !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirmMarkPaid(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {confirmMarkPaid
+                ? `${pt.markPaid} · ${confirmMarkPaid.name}`
+                : pt.markPaidConfirmTitle}
+            </DialogTitle>
+            <DialogDescription>
+              {pt.markPaidConfirmBody}{" "}
+              {confirmMarkPaid
+                ? formatMoney(
+                    confirmMarkPaid.planned_amount,
+                    (confirmMarkPaid.from_account_id
+                      ? accountById.get(confirmMarkPaid.from_account_id)?.currency
+                      : null) ?? "COP",
+                  )
+                : null}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setConfirmMarkPaid(null);
+              }}
+            >
+              {pt.cancel}
+            </Button>
+            <Button
+              type="button"
+              disabled={markPaidMutation.isPending || !confirmMarkPaid}
+              onClick={() => {
+                if (confirmMarkPaid) {
+                  markPaidMutation.mutate(confirmMarkPaid.id);
+                }
+              }}
+            >
+              {markPaidMutation.isPending ? `${pt.markPaid}…` : pt.markPaid}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={deleteTarget !== null}

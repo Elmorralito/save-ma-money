@@ -20,7 +20,6 @@ import base64
 import hashlib
 import json
 import logging
-import re
 import secrets
 import urllib.error
 import urllib.parse
@@ -28,9 +27,8 @@ import urllib.request
 import uuid
 from typing import Annotated
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+import regex as timed_regex
+from cryptography.fernet import InvalidToken, MultiFernet
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
 from redis import Redis
@@ -39,6 +37,7 @@ from papita_ingestor_core.errors import IngestorParseError, IngestorPluginError
 from papita_ingestor_core.plugins import PluginKind
 from papita_ingestor_core.registry import get_default_registry
 from papita_ingestor_core.types.records import RawRecord
+from papita_ingestor_email.gmail_probe import probe_gmail_connection_cached
 from papita_ingestor_email.parsers.bancolombia import BancolombiaParser
 from papita_ingestor_email.parsers.global66 import Global66Parser
 from papita_ingestor_email.parsers.nequi import NequiParser
@@ -65,6 +64,7 @@ from papita_txnsapi.schemas.ingestion import (
     EmailParseTestRequest,
     EmailParseTestResponse,
     EmailParsingRuleSchema,
+    GmailStatusResponse,
     IBKRImportRequest,
     IBKRImportResponse,
     IngestionConnectionResponse,
@@ -75,6 +75,7 @@ from papita_txnsapi.schemas.ingestion import (
 from papita_txnsmodel.access.ingestion.dto import IngestionRunDTO
 from papita_txnsmodel.access.users.dto import UsersDTO
 from papita_txnsmodel.model.enums import IngestionSource
+from papita_txnsmodel.security.gmail_token_crypto import build_gmail_token_fernet
 from papita_txnsmodel.services.ibkr_import import IBKRImportService
 from papita_txnsmodel.services.ingestion_status import (
     IngestionConnectionService,
@@ -95,8 +96,13 @@ _GMAIL_OAUTH_REDIRECT_COOKIE = "papita_gmail_rt"
 _GMAIL_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GMAIL_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _GMAIL_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
-_GMAIL_SCOPES = "openid email https://www.googleapis.com/auth/gmail.modify"
-_GENERIC_AMOUNT_RE = re.compile(r"(?:US\$|COP\$|\$)\s*([\d.,]+)")
+_GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+_GMAIL_SCOPES = f"openid email {_GMAIL_MODIFY_SCOPE}"
+_GMAIL_REDIRECT_ERROR = "/settings?tab=integrations&gmail=error"
+_GMAIL_REDIRECT_SCOPE_MISSING = "/settings?tab=integrations&gmail=scope_missing"
+_GENERIC_AMOUNT_RE = timed_regex.compile(r"(?:US\$|COP\$|\$)\s*([\d.,]+)")
+# User-supplied patterns run in the API process; `re` holds the GIL, so cap evaluation time.
+_USER_REGEX_TIMEOUT_SECONDS = 0.25
 
 router = APIRouter(
     prefix="/ingestion",
@@ -392,17 +398,10 @@ def _fernet_for_settings(settings: Settings) -> MultiFernet:
     derives a purpose-bound key via HKDF-SHA256 from ``JWT_SECRET_KEY``. Retains
     the legacy SHA-256 key as a decryption-only fallback for seamless rotation.
     """
-    primary_ikm = (settings.GMAIL_TOKEN_ENCRYPTION_KEY or settings.JWT_SECRET_KEY).encode("utf-8")
-    hkdf_key = HKDF(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=b"papita-gmail-oauth-v1",
-        info=b"papita:gmail-refresh-token:v1",
-    ).derive(primary_ikm)
-    primary = Fernet(base64.urlsafe_b64encode(hkdf_key))
-    legacy_digest = hashlib.sha256(settings.JWT_SECRET_KEY.encode("utf-8")).digest()
-    legacy = Fernet(base64.urlsafe_b64encode(legacy_digest))
-    return MultiFernet([primary, legacy])
+    return build_gmail_token_fernet(
+        jwt_secret_key=settings.JWT_SECRET_KEY,
+        gmail_token_encryption_key=settings.GMAIL_TOKEN_ENCRYPTION_KEY,
+    )
 
 
 def _revoke_google_token_best_effort(refresh_token: str) -> None:
@@ -419,6 +418,22 @@ def _revoke_google_token_best_effort(refresh_token: str) -> None:
             return
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         logger.warning("Best-effort Google token revocation failed: %s", redact_sensitive_text(str(exc)))
+
+
+def _granted_gmail_scope(token_payload: dict[str, object]) -> bool:
+    """Return True when Google granted the Gmail scope.
+
+    Google's granular consent lets users untick individual permissions, in which case the
+    token exchange still succeeds but the token cannot read mail.
+
+    Args:
+        token_payload: JSON body returned by Google's token endpoint.
+
+    Returns:
+        Whether the space-delimited ``scope`` field includes ``gmail.modify``.
+    """
+    granted = str(token_payload.get("scope") or "").split()
+    return _GMAIL_MODIFY_SCOPE in granted
 
 
 def _clear_gmail_oauth_cookies(response: RedirectResponse) -> None:
@@ -572,7 +587,7 @@ def gmail_oauth_callback(
         or not secrets.compare_digest(state, expected_state)
         or not owner_raw
     ):
-        failed = RedirectResponse(url="/settings?tab=integrations&gmail=error", status_code=status.HTTP_302_FOUND)
+        failed = RedirectResponse(url=_GMAIL_REDIRECT_ERROR, status_code=status.HTTP_302_FOUND)
         _clear_gmail_oauth_cookies(failed)
         return failed
 
@@ -604,6 +619,13 @@ def gmail_oauth_callback(
         refresh_token = str(token_payload.get("refresh_token") or "").strip()
         if not refresh_token:
             raise ValueError("Google did not return a refresh_token")
+        if not _granted_gmail_scope(token_payload):
+            # Do not keep a token that cannot read mail; revoke so it does not linger in the Google account.
+            _revoke_google_token_best_effort(refresh_token)
+            logger.warning("Gmail OAuth callback missing %s for owner_id=%s", _GMAIL_MODIFY_SCOPE, owner.id)
+            scope_failed = RedirectResponse(url=_GMAIL_REDIRECT_SCOPE_MISSING, status_code=status.HTTP_302_FOUND)
+            _clear_gmail_oauth_cookies(scope_failed)
+            return scope_failed
 
         connected_email = owner.email
         if access_token:
@@ -629,9 +651,34 @@ def gmail_oauth_callback(
         return ok_resp
     except (urllib.error.URLError, ValueError, KeyError, json.JSONDecodeError) as exc:
         logger.warning("Per-user Gmail OAuth callback failed: %s", redact_sensitive_text(str(exc)))
-        failed = RedirectResponse(url="/settings?tab=integrations&gmail=error", status_code=status.HTTP_302_FOUND)
+        failed = RedirectResponse(url=_GMAIL_REDIRECT_ERROR, status_code=status.HTTP_302_FOUND)
         _clear_gmail_oauth_cookies(failed)
         return failed
+
+
+@router.get("/gmail/status", response_model=GmailStatusResponse)
+def get_gmail_status(
+    owner: Annotated[UsersDTO, Depends(get_current_owner)],
+    connection_service: Annotated[IngestionConnectionService, Depends(get_ingestion_connection_service)],
+) -> GmailStatusResponse:
+    """Check live whether Gmail access is allowed and the Gmail API accepts the owner's token.
+
+    Read-only: refreshes the stored token and calls Gmail's profile endpoint. Does not read or
+    label messages and does not write to the database.
+
+    Args:
+        owner: Authenticated tenant from JWT.
+        connection_service: Injected connection service.
+
+    Returns:
+        Probe outcome with an actionable error code when the check fails.
+    """
+    connection = connection_service.get_connection_by_natural_key(
+        owner=owner,
+        provider="email",
+        flow_name="papita-email-ingestion",
+    )
+    return GmailStatusResponse.from_probe(probe_gmail_connection_cached(connection))
 
 
 @router.post("/gmail/disconnect", response_model=IngestionConnectionResponse)
@@ -663,6 +710,41 @@ def disconnect_gmail(
         access_enabled=False,
     )
     return IngestionConnectionResponse.from_dto(updated)
+
+
+def _test_parse_with_amount_regex(
+    rule: EmailParsingRuleSchema, payload: EmailParseTestRequest
+) -> EmailParseTestResponse | None:
+    """Evaluate a rule's amount regex (or the generic one) under a timeout.
+
+    Returns:
+        A response when the pattern matched an amount or could not be evaluated; ``None`` to keep
+        trying other rules.
+    """
+    try:
+        pattern = timed_regex.compile(rule.amount_regex) if rule.amount_regex else _GENERIC_AMOUNT_RE
+        match = pattern.search(f"{payload.subject}\n{payload.body}", timeout=_USER_REGEX_TIMEOUT_SECONDS)
+    except (TimeoutError, timed_regex.error) as exc:
+        reason = "took too long to evaluate; simplify the pattern" if isinstance(exc, TimeoutError) else "is invalid"
+        return EmailParseTestResponse(
+            matched=False, matched_rule_name=rule.name, parser_used="custom_regex", error=f"amount_regex {reason}."
+        )
+    if not match:
+        return None
+    amount = _parse_amount_number(match.group(1) if match.lastindex else match.group(0))
+    if amount is None:
+        return None
+    return EmailParseTestResponse(
+        matched=True,
+        matched_rule_name=rule.name,
+        parser_used="custom_regex",
+        transaction_type="expense" if rule.transaction_type == "auto" else rule.transaction_type,
+        amount=amount,
+        currency=rule.currency,
+        description=rule.description_template or payload.subject.strip() or rule.name,
+        default_account_id=rule.default_account_id,
+        default_category_id=rule.default_category_id,
+    )
 
 
 @router.post("/email/test-parse", response_model=EmailParseTestResponse)
@@ -760,23 +842,9 @@ def test_email_parse(
                         )
 
         # Custom regex (or fallback for auto when sender/subject matched)
-        regex_pattern = re.compile(rule.amount_regex) if rule.amount_regex else _GENERIC_AMOUNT_RE
-        match = regex_pattern.search(f"{payload.subject}\n{payload.body}")
-        if match:
-            raw_amt = match.group(1) if match.lastindex else match.group(0)
-            amount = _parse_amount_number(raw_amt)
-            if amount is not None:
-                return EmailParseTestResponse(
-                    matched=True,
-                    matched_rule_name=rule.name,
-                    parser_used="custom_regex",
-                    transaction_type="expense" if rule.transaction_type == "auto" else rule.transaction_type,
-                    amount=amount,
-                    currency=rule.currency,
-                    description=rule.description_template or payload.subject.strip() or rule.name,
-                    default_account_id=rule.default_account_id,
-                    default_category_id=rule.default_category_id,
-                )
+        regex_result = _test_parse_with_amount_regex(rule, payload)
+        if regex_result is not None:
+            return regex_result
 
     # Fallback: try built-in parsers even if no custom rule matched
     for pid, parser in builtin_parsers.items():
