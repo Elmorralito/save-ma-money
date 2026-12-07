@@ -18,12 +18,12 @@ repos:
         args: ["--maxkb=4096"]
 
   - repo: https://github.com/koalaman/shellcheck-precommit
-    rev: v0.11.0
+    rev: v0.12.0
     hooks:
       - id: shellcheck
 
   - repo: https://github.com/sqlfluff/sqlfluff
-    rev: 4.5.0
+    rev: 4.6.0
     hooks:
       - id: sqlfluff-lint
         name: sqlfluff lint
