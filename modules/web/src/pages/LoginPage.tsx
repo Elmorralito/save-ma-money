@@ -19,10 +19,7 @@ const OAUTH_ERROR_MESSAGES = new Map<string, string>([
     "account_exists",
     "This email already has a password account, so Google can’t open it. Sign in with email and password below.",
   ],
-  [
-    "1",
-    "Google sign-in didn’t finish. Check that your Google email is verified, then try again.",
-  ],
+  ["1", "Google sign-in didn’t finish. Check that your Google email is verified, then try again."],
 ]);
 
 const OAUTH_ERROR_FALLBACK =
@@ -49,9 +46,7 @@ export function LoginPage() {
   const passwordAuthEnabled = isPasswordAuthUiEnabled();
 
   const postLoginPath = safePostLoginPath(
-    typeof location.state === "object" &&
-      location.state !== null &&
-      "from" in location.state
+    typeof location.state === "object" && location.state !== null && "from" in location.state
       ? (location.state as { from?: unknown }).from
       : undefined,
   );
@@ -106,7 +101,10 @@ export function LoginPage() {
     if (!oauthError) {
       return;
     }
-    void navigate({ pathname: location.pathname, search: "", hash: location.hash }, { replace: true });
+    void navigate(
+      { pathname: location.pathname, search: "", hash: location.hash },
+      { replace: true },
+    );
   }
 
   return (
@@ -181,7 +179,10 @@ export function LoginPage() {
           </Button>
           <p className="text-center text-xs text-muted-foreground">
             No account yet?{" "}
-            <Link to="/register" className="font-medium text-primary underline-offset-4 hover:underline">
+            <Link
+              to="/register"
+              className="font-medium text-primary underline-offset-4 hover:underline"
+            >
               Create one
             </Link>
           </p>

@@ -161,7 +161,11 @@ export function AccountDetailPage() {
       </QueryState>
 
       <AccountFormDialog open={editOpen} onOpenChange={setEditOpen} mode="edit" account={account} />
-      <AdjustBalanceDialog open={adjustOpen} onOpenChange={setAdjustOpen} account={account ?? null} />
+      <AdjustBalanceDialog
+        open={adjustOpen}
+        onOpenChange={setAdjustOpen}
+        account={account ?? null}
+      />
 
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <DialogContent>

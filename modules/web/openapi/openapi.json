@@ -954,18 +954,6 @@
             ],
             "title": "Monthly Payment"
           },
-          "scheduled_monthly_payment": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scheduled Monthly Payment"
-          },
           "monthly_rent_income": {
             "anyOf": [
               {
@@ -1025,6 +1013,18 @@
               }
             ],
             "title": "Remaining Months"
+          },
+          "scheduled_monthly_payment": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Monthly Payment"
           },
           "tax_on_gains_pct": {
             "anyOf": [

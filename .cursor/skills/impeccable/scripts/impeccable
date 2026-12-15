@@ -91,7 +91,7 @@ case $0 in
 esac
 [ -n "$dir" ] || dir=/
 caller_pwd=$PWD
-CDPATH= cd -- "$dir" || { echo "impeccable: cannot enter the launcher directory $dir" >&2; exit 127; }
+CDPATH='' cd -- "$dir" || { echo "impeccable: cannot enter the launcher directory $dir" >&2; exit 127; }
 dir=$PWD
 skill_dir=${dir%/*}
 [ -n "$skill_dir" ] || skill_dir=/
@@ -220,7 +220,7 @@ fetch_url() {
     wget_out=$(wget -O "$tmp" "$1" 2>&1) || fetch_result=$?
     newline='
 '
-    fetch_error="wget exit $fetch_result: ${wget_out##*$newline}"
+    fetch_error="wget exit $fetch_result: ${wget_out##*"$newline"}"
     return "$fetch_result"
   else
     return 1
@@ -267,6 +267,7 @@ if [ -n "$version" ] && [ "$os" != unknown ] && [ "$arch" != unknown ]; then
   tmp="$cache_root/bin/$version/.impeccable.part.$$"
   # An interrupted download (Ctrl-C, a hook timeout) would otherwise leave the
   # PID-named staging file behind for good. The handlers must exit explicitly.
+  # shellcheck disable=SC2329 # invoked via trap handlers below
   cleanup() { rm -f "$tmp" 2>/dev/null || :; }
   trap 'cleanup; exit 129' HUP
   trap 'cleanup; exit 130' INT

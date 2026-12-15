@@ -95,9 +95,9 @@ export function AccountsPage() {
   );
 
   const listQuery = useQuery(accountsListQueryOptions(listParams));
-  const rawItems = listQuery.data?.items ?? [];
 
   const filteredItems = useMemo(() => {
+    const rawItems = listQuery.data?.items ?? [];
     const query = filters.search.trim().toLowerCase();
     if (!query) return rawItems;
     return rawItems.filter(
@@ -106,7 +106,7 @@ export function AccountsPage() {
         account.currency.toLowerCase().includes(query) ||
         formatSlugLabel(account.account_kind).toLowerCase().includes(query),
     );
-  }, [rawItems, filters.search]);
+  }, [listQuery.data?.items, filters.search]);
 
   const sortedItems = useMemo(
     () =>
@@ -354,7 +354,9 @@ export function AccountsPage() {
                   </TableCell>
                   <TableCell>
                     <div className="text-foreground">{kindLabel(account.account_kind)}</div>
-                    <div className="text-xs text-muted-foreground">{sideLabel(account.ledger_side)}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {sideLabel(account.ledger_side)}
+                    </div>
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
