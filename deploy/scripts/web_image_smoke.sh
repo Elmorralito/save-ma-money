@@ -33,10 +33,11 @@ done
 curl -sf "http://127.0.0.1:${HOST_PORT}/" >/dev/null
 HDRS="$(curl -sI "http://127.0.0.1:${HOST_PORT}/")"
 echo "${HDRS}"
-echo "${HDRS}" | grep -qi '^content-security-policy:'
-echo "${HDRS}" | grep -F "script-src 'self'" >/dev/null
-echo "${HDRS}" | grep -F "frame-ancestors 'none'" >/dev/null
-echo "${HDRS}" | grep -qi '^x-content-type-options: *nosniff'
-echo "${HDRS}" | grep -qi '^referrer-policy: *no-referrer'
-echo "${HDRS}" | grep -qi '^x-frame-options: *DENY'
+# Prefer here-strings over pipes so shellcheck SC2337 (grep -q under pipefail) stays clean.
+grep -qi '^content-security-policy:' <<<"${HDRS}"
+grep -F "script-src 'self'" <<<"${HDRS}" >/dev/null
+grep -F "frame-ancestors 'none'" <<<"${HDRS}" >/dev/null
+grep -qi '^x-content-type-options: *nosniff' <<<"${HDRS}"
+grep -qi '^referrer-policy: *no-referrer' <<<"${HDRS}"
+grep -qi '^x-frame-options: *DENY' <<<"${HDRS}"
 echo "Web SPA header smoke OK (${IMAGE_TAG})"
