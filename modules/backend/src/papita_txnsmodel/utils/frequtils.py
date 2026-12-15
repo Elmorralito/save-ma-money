@@ -1,11 +1,38 @@
 """Time frequency handler module"""
 
+from __future__ import annotations
+
+import re
 from typing import Any, Union
 
 import pandas as pd
 from pandas.tseries.offsets import BaseOffset
 
 from .modelutils import parse_dates
+
+# Pandas 3 dropped several legacy offset aliases (M/H/…). Keep callers working.
+_DEPRECATED_FREQ_UNITS = {
+    "H": "h",
+    "T": "min",
+    "S": "s",
+    "L": "ms",
+    "U": "us",
+    "N": "ns",
+    "M": "ME",
+    "Q": "QE",
+    "Y": "YE",
+    "A": "YE",
+}
+_FREQ_UNIT_RE = re.compile(r"^(?P<count>\d*)(?P<unit>[A-Za-z]+)$")
+
+
+def normalize_pandas_freq(freq: str) -> str:
+    """Map deprecated pandas frequency aliases to pandas 3+ equivalents."""
+    match = _FREQ_UNIT_RE.fullmatch(freq.strip())
+    if match is None:
+        return freq
+    unit = _DEPRECATED_FREQ_UNITS.get(match.group("unit"), match.group("unit"))
+    return f"{match.group('count')}{unit}"
 
 
 class FrequencyHandler:
@@ -38,12 +65,15 @@ class FrequencyHandler:
             self._sample_dt = freq.sample_dt
             return
 
+        if isinstance(freq, str):
+            freq = normalize_pandas_freq(freq)
+
         self._offset = pd.tseries.frequencies.to_offset(freq)
         self._freq = freq
         self._ref_dt = parse_dates(ref_dt) or pd.Timestamp.now()
         self._sample_periods = int(sample_periods) if isinstance(sample_periods, (int, float)) else self.SAMPLE_PERIODS
-        self._sample_dt = pd.period_range(self._ref_dt, periods=self._sample_periods, freq=self._freq).max()
-        self._sample_dt = self._sample_dt.to_timestamp()
+        # Prefer date_range + offset: pandas 3 Period aliases diverge from DateOffset aliases (M vs ME).
+        self._sample_dt = pd.date_range(self._ref_dt, periods=self._sample_periods, freq=self._offset).max()
         if self._ref_dt.tz is not None and self._sample_dt.tz is None:
             self._sample_dt = self._sample_dt.tz_localize(self._ref_dt.tz)
         if self._ref_dt.tz is not None and self._sample_dt.tz is not None and self._ref_dt.tz != self._sample_dt.tz:
