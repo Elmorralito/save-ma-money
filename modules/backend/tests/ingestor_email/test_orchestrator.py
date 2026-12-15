@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from hatchet_sdk import EmptyModel, NonRetryableException
+from hatchet_sdk import NonRetryableError
 
 from papita_ingestor_core.types.records import RunResult
 from papita_ingestor_email.flow_settings import EmailFlowSettings
@@ -44,7 +44,7 @@ def test_parse_email_ingest_input_defaults_and_invalid() -> None:
     assert parsed.owner_id is None
     assert parsed.dry_run is None
 
-    with pytest.raises(NonRetryableException):
+    with pytest.raises(NonRetryableError):
         parse_email_ingest_input({"owner_id": "not-a-uuid"})
 
 
@@ -62,7 +62,9 @@ def test_build_email_ingest_task_executes_flow_with_overrides() -> None:
         return lambda _f: RunResult(fetched=3, created=2, acknowledged=2)
 
     with patch("papita_ingestor_email.orchestrator.build_email_ingestion_flow", side_effect=_fake_flow_builder):
-        payload = EmptyModel.model_validate({"owner_id": str(other_owner_id), "dry_run": True, "lookback_hours": 12})
+        payload = EmailIngestInput.model_validate(
+            {"owner_id": str(other_owner_id), "dry_run": True, "lookback_hours": 12}
+        )
         summary = task_fn(payload, MagicMock())
 
     assert summary == {

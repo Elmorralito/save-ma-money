@@ -8,12 +8,10 @@ from typing import Any
 from uuid import UUID
 
 from hatchet_sdk import (
-    ConcurrencyExpression,
-    ConcurrencyLimitStrategy,
+    ConcurrencyStrategy,
     Context,
-    EmptyModel,
     Hatchet,
-    NonRetryableException,
+    NonRetryableError,
 )
 from pydantic import BaseModel, ValidationError
 
@@ -25,10 +23,10 @@ from papita_ingestor_email.wiring import EmailFlowDeps
 
 logger = logging.getLogger(__name__)
 
-_INGEST_CONCURRENCY = ConcurrencyExpression(
+_INGEST_CONCURRENCY = ConcurrencyStrategy(
     expression="'constant'",
     max_runs=1,
-    limit_strategy=ConcurrencyLimitStrategy.CANCEL_NEWEST,
+    strategy="CANCEL_NEWEST",
 )
 
 
@@ -51,7 +49,7 @@ def parse_email_ingest_input(raw: Any) -> EmailIngestInput:
             return raw
         return EmailIngestInput.model_validate(raw or {})
     except ValidationError as exc:
-        raise NonRetryableException("email-ingest received invalid input payload") from exc
+        raise NonRetryableError("email-ingest received invalid input payload") from exc
 
 
 def _settings_with_overrides(base: EmailFlowSettings, payload: EmailIngestInput) -> EmailFlowSettings:
@@ -101,12 +99,12 @@ def build_email_ingest_task(hatchet: Any, *, settings: EmailFlowSettings | None 
         schedule_timeout=timedelta(minutes=10),
         retries=2,
         backoff_factor=2.0,
-        backoff_max_seconds=120,
+        backoff_max=timedelta(seconds=120),
     )
-    def email_ingest(payload: EmptyModel, ctx: Context) -> dict[str, int]:
+    def email_ingest(payload: EmailIngestInput, ctx: Context) -> dict[str, int]:
         """Fetch, parse, and persist (or dry-run) Gmail messages for the configured owner."""
         del ctx
-        parsed = parse_email_ingest_input(payload.model_dump())
+        parsed = parse_email_ingest_input(payload)
         effective = _settings_with_overrides(base_cfg, parsed)
         flow_fn = build_email_ingestion_flow(deps=EmailFlowDeps(flow_settings=effective))
         result = flow_fn(None)
@@ -129,7 +127,7 @@ def build_email_ingest_cron_task(hatchet: Any, *, settings: EmailFlowSettings | 
         schedule_timeout=timedelta(minutes=10),
         retries=1,
     )
-    def email_ingest_cron(payload: EmptyModel, ctx: Context) -> dict[str, int]:
+    def email_ingest_cron(payload: EmailIngestInput, ctx: Context) -> dict[str, int]:
         """Scheduled Gmail ingestion pass."""
         del payload, ctx
         flow_fn = build_email_ingestion_flow(deps=EmailFlowDeps(flow_settings=cfg))
