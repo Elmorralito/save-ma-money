@@ -167,12 +167,23 @@ function parserBadgeStyle(mode: EmailParserMode): { label: string; className: st
   }
 }
 
+function matchesSenderDomain(sender: string, root: string): boolean {
+  const trimmed = sender.trim().toLowerCase();
+  const atIndex = trimmed.lastIndexOf("@");
+  const host = atIndex >= 0 ? trimmed.slice(atIndex + 1) : trimmed;
+  return host === root || host.endsWith(`.${root}`);
+}
+
 function senderChipStyle(domain: string): string {
-  const lower = domain.toLowerCase();
+  const lower = domain.trim().toLowerCase();
   if (lower.includes("bancolombia")) {
     return "border-amber-500/30 bg-amber-500/12 text-amber-900 dark:text-amber-200";
   }
-  if (lower.includes("nu.com")) {
+  if (
+    matchesSenderDomain(lower, "nu.com") ||
+    matchesSenderDomain(lower, "nu.com.co") ||
+    matchesSenderDomain(lower, "nubank.com.br")
+  ) {
     return "border-violet-500/30 bg-violet-500/12 text-violet-900 dark:text-violet-200";
   }
   if (lower.includes("global66")) {

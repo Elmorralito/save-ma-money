@@ -21,6 +21,7 @@ repos:
     rev: v0.12.0
     hooks:
       - id: shellcheck
+        exclude: '^\.github/skills/impeccable/'
 
   - repo: https://github.com/sqlfluff/sqlfluff
     rev: 4.6.0

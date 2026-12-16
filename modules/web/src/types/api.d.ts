@@ -2178,8 +2178,6 @@ export interface components {
             monthly_insurance?: number | null;
             /** Monthly Payment */
             monthly_payment?: number | null;
-            /** Scheduled Monthly Payment */
-            scheduled_monthly_payment?: number | null;
             /** Monthly Rent Income */
             monthly_rent_income?: number | null;
             /** Occupancy Pct */
@@ -2190,6 +2188,8 @@ export interface components {
             rate_convention?: string | null;
             /** Remaining Months */
             remaining_months?: number | null;
+            /** Scheduled Monthly Payment */
+            scheduled_monthly_payment?: number | null;
             /** Tax On Gains Pct */
             tax_on_gains_pct?: number | null;
         } & {
