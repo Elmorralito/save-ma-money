@@ -26,8 +26,6 @@ import {
   simulateDebtPaydown,
   spendingReportQueryOptions,
 } from "@/api";
-import { getAIConfig } from "@/api/ai";
-import { ScopedAIPanel, ScopedAITrigger, useScopedAIToggle } from "@/components/ai/ScopedAICopilot";
 import { QueryState } from "@/components/QueryState";
 import { CashflowWaterfallView } from "@/components/reports/CashflowWaterfallView";
 import { DebtPaydownView } from "@/components/reports/DebtPaydownView";
@@ -82,20 +80,14 @@ function initialFilters(): ReportFilterValues {
 
 /** Executive Reports workspace (PPT-054 + PPT-091 / #184). Zero TS domain math. */
 export function ReportsPage() {
-  const { locale, messages } = useLocale();
+  const { messages } = useLocale();
   const rt = messages.reports;
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = resolveTab(searchParams.get("tab"));
 
   const [draft, setDraft] = useState<ReportFilterValues>(initialFilters);
   const [applied, setApplied] = useState<ReportFilterValues>(initialFilters);
-  const reportsAi = useScopedAIToggle();
-  const aiConfigQuery = useQuery({
-    queryKey: ["ai-config"],
-    queryFn: ({ signal }) => getAIConfig(signal),
-    staleTime: 60_000,
-  });
-  const reportsAiEnabled = aiConfigQuery.data?.reports_ai_enabled ?? true;
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const tabRefs = useRef<Partial<Record<ReportTab, HTMLButtonElement | null>>>({});
 
   const contractQuery = useQuery(clientContractQueryOptions());
@@ -113,6 +105,7 @@ export function ReportsPage() {
 
   const currencyParam = applied.currency === "" ? null : applied.currency;
   const accountParam = applied.accountId === "" ? null : applied.accountId;
+  const isDebtTab = activeTab === "debt";
 
   const waterfallQuery = useQuery({
     ...operatingCashflowReportQueryOptions({
@@ -350,6 +343,11 @@ export function ReportsPage() {
       value={draft}
       onChange={setDraft}
       onSubmit={() => {
+        if (isDebtTab) {
+          // Debt is an as-of-now snapshot: never let hidden date fields block or change the window.
+          applyFilterValues({ ...draft, startDate: applied.startDate, endDate: applied.endDate });
+          return;
+        }
         if (!draftWindow.ok) {
           return;
         }
@@ -364,8 +362,9 @@ export function ReportsPage() {
       accounts={accounts}
       availableCurrencies={availableCurrencies}
       showGroupBy={activeTab === "spending"}
+      showDateRange={!isDebtTab}
       maxDays={maxDays}
-      windowError={draftWindow.ok ? null : draftWindow.message}
+      windowError={isDebtTab || draftWindow.ok ? null : draftWindow.message}
       isSubmitting={isAnyFetching}
     />
   );
@@ -508,6 +507,9 @@ export function ReportsPage() {
           aria-label="Debt paydown and simulator"
           className="space-y-3 animate-in fade-in-0 duration-200"
         >
+          <p className="text-xs text-muted-foreground" data-testid="debt-snapshot-note">
+            {rt.filters.debtSnapshotNote}
+          </p>
           <QueryState
             isPending={debtQuery.isPending}
             isError={debtQuery.isError}
@@ -570,25 +572,75 @@ export function ReportsPage() {
     </>
   );
 
+  const defaultFilters = useMemo(() => initialFilters(), []);
+  const datesApply = !isDebtTab;
+  const activeFilterCount =
+    (applied.currency !== "" ? 1 : 0) +
+    (applied.accountId !== "" ? 1 : 0) +
+    (activeTab === "spending" && applied.groupBy !== defaultFilters.groupBy ? 1 : 0) +
+    (datesApply &&
+    (applied.startDate !== defaultFilters.startDate || applied.endDate !== defaultFilters.endDate)
+      ? 1
+      : 0);
+  const hasUnappliedChanges =
+    draft.currency !== applied.currency ||
+    draft.accountId !== applied.accountId ||
+    (activeTab === "spending" && draft.groupBy !== applied.groupBy) ||
+    (datesApply && (draft.startDate !== applied.startDate || draft.endDate !== applied.endDate));
+  const scopeLabel = isDebtTab
+    ? `${rt.filters.debtSnapshotShort} · ${displayCurrency}`
+    : `${applied.startDate} → ${applied.endDate} · ${displayCurrency}`;
+
   const collapsibleFilters = (
-    <details className="group rounded-2xl border border-border bg-card shadow-xs">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium transition-colors hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
-        <span className="inline-flex items-center gap-2.5">
+    <section className="rounded-2xl border border-border bg-card shadow-xs">
+      <button
+        type="button"
+        aria-expanded={filtersOpen}
+        aria-controls="report-filters-panel"
+        onClick={() => {
+          setFiltersOpen((open) => !open);
+        }}
+        className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left text-sm font-medium transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        <span className="inline-flex flex-wrap items-center gap-2.5">
           <SlidersHorizontal aria-hidden="true" className="size-4 text-primary" />
-          <span>{rt.filters.title}</span>
+          <span>{rt.filters.toggleLabel}</span>
           <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-normal tabular-nums text-muted-foreground">
-            {applied.startDate} → {applied.endDate} · {displayCurrency}
+            {scopeLabel}
           </span>
+          {!filtersOpen && activeFilterCount > 0 ? (
+            <span
+              data-testid="report-filters-active-count"
+              className="rounded-full bg-primary/12 px-2 py-0.5 text-xs font-medium tabular-nums text-primary"
+            >
+              {String(activeFilterCount)} {rt.filters.activeCountSuffix}
+            </span>
+          ) : null}
+          {!filtersOpen && hasUnappliedChanges ? (
+            <span
+              data-testid="report-filters-dirty"
+              className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-200"
+            >
+              {rt.filters.unappliedLabel}
+            </span>
+          ) : null}
         </span>
         <ChevronDown
           aria-hidden="true"
-          className="size-4 text-muted-foreground transition-transform duration-200 group-open:rotate-180"
+          className={cn(
+            "size-4 text-muted-foreground transition-transform duration-200",
+            filtersOpen && "rotate-180",
+          )}
         />
-      </summary>
-      <div className="border-t border-border p-1 [&>form]:border-0 [&>form]:shadow-none">
+      </button>
+      <div
+        id="report-filters-panel"
+        hidden={!filtersOpen}
+        className="border-t border-border p-1 [&>form]:border-0 [&>form]:shadow-none"
+      >
         {filtersNode}
       </div>
-    </details>
+    </section>
   );
 
   return (
@@ -605,21 +657,12 @@ export function ReportsPage() {
                 {rt.title}
               </h1>
               <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium tabular-nums text-slate-200">
-                {applied.startDate} → {applied.endDate} · {displayCurrency}
+                {scopeLabel}
               </span>
             </div>
             <p className="max-w-2xl text-sm text-slate-300 text-pretty">{rt.subtitle}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {reportsAiEnabled ? (
-              <ScopedAITrigger
-                open={reportsAi.open}
-                panelId={reportsAi.panelId}
-                onToggle={reportsAi.toggle}
-                compact={false}
-                tone="dark"
-              />
-            ) : null}
             <Button
               type="button"
               variant="outline"
@@ -644,49 +687,6 @@ export function ReportsPage() {
           </div>
         </div>
       </header>
-
-      <ScopedAIPanel
-        id={reportsAi.panelId}
-        open={reportsAiEnabled && reportsAi.open}
-        onClose={reportsAi.close}
-        module="reports"
-        view={activeTab}
-        control="reports-overview"
-        title={`${rt.title} · ${rt.tabs[activeTab] ?? activeTab}`}
-        currency={displayCurrency}
-        surfaceContext={{
-          active_tab: activeTab,
-          start_date: applied.startDate,
-          end_date: applied.endDate,
-          currency: displayCurrency,
-          account_id: accountParam,
-          group_by: applied.groupBy,
-          insights: insights.map((i) => i.text),
-          waterfall_summary: waterfallQuery.data?.waterfall ?? null,
-          variance_summary: varianceQuery.data?.summary ?? null,
-          debt_summary: debtQuery.data?.summary ?? null,
-          spending_totals: spendingQuery.data
-            ? {
-                total_spending: spendingQuery.data.total_spending,
-                total_income: spendingQuery.data.total_income,
-                net_savings: spendingQuery.data.net_savings,
-              }
-            : null,
-        }}
-        suggestedPrompts={
-          locale === "es-CO"
-            ? [
-                "Resume los hallazgos clave de mis reportes para este período.",
-                "¿Qué anomalía o riesgo financiero merece acción inmediata?",
-                "Conecta mi flujo operativo, variación presupuestal y costo de deuda.",
-              ]
-            : [
-                "Summarize the key takeaways across my reports for this window.",
-                "What anomaly or financial risk deserves immediate action?",
-                "Connect my operating cashflow, budget variance, and debt drag.",
-              ]
-        }
-      />
 
       {kpiNode}
       {insightsNode}

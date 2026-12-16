@@ -44,7 +44,7 @@ Role: independent pre-presentation auditor. You did NOT write the plan. Your job
 - API: routers = auth + schema map + owner scoping; business logic only in papita_txnsmodel.
 - Web: UI + TanStack Query + BFF cookies; no TS domain logic.
 - Model: schema papita_transactions; soft delete active/deleted_at.
-- B0 Docker Postgres is default acceptance; do not treat Supabase PG/pooler as the gate.
+- B0 Docker Postgres is default acceptance; do not treat a hosted PG/pooler as the gate.
 - Prefer evidence from issue bodies + repo over assumptions.
 
 ## Required work

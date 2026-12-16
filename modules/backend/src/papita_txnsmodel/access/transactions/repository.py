@@ -108,6 +108,7 @@ class TransactionsRepository(OwnedTableRepository, metaclass=MetaSingleton):
                     account_id=account_id,
                     start_date=start_date,
                     end_date=end_date,
+                    exclude_balance_adjustments=True,
                 )
             )
         )

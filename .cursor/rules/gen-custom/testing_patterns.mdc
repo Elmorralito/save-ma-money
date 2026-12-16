@@ -25,7 +25,7 @@ NOTE: This rule file was generated or updated by the `/rules-architect` command.
 - Coverage report: XML format to `docs/coverage.xml`.
 - Import mode: `importlib`.
 - Test paths: `./modules/api/tests`, `./modules/model/tests`.
-- B0 CI / local API tests use `AUTH_PROVIDER=local` against Docker Postgres. Supabase Auth is validated with `make auth-smoke`, not as a pytest IdP.
+- B0 CI / local API tests use `AUTH_PROVIDER=local` against Docker Postgres. Auth can be smoke-tested against a running API with `scripts/auth_smoke.sh`.
 
 ### Test Organization
 

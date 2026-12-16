@@ -10,7 +10,7 @@ Passwords are accepted on write paths only and are never serialized on
 Self-hosted ``AUTH_PROVIDER=local`` issues HS256 access tokens.
 
 Key exports:
-    AuthProviderType: Wire literal for credential store (``local`` | legacy ``supabase``).
+    AuthProviderType: Wire literal for credential store (``local``).
     RegisterRequest: ``POST /auth/register`` body.
     RefreshRequest / LogoutRequest: Session rotation and revoke bodies.
     OAuthStartResponse / OAuthCodeExchangeRequest / SsoSessionRequest: OAuth/SSO.
@@ -32,8 +32,8 @@ from papita_txnsmodel.model.enums import ProviderType
 
 _PASSWORD_RE = re.compile(PASSWORD_REGEX)
 
-# Wire label for where credentials live (legacy ``supabase`` retained for old rows).
-AuthProviderType = Literal["local", "supabase"]
+# Wire label for where credentials live.
+AuthProviderType = Literal["local"]
 
 
 class RegisterRequest(BaseModel):
@@ -81,32 +81,19 @@ class RegisterRequest(BaseModel):
         return ProviderType(self.provider)
 
 
-class ResendConfirmationRequest(BaseModel):
-    """JSON body for ``POST /auth/resend-confirmation`` and BFF twin (PPT-068).
-
-    Attributes:
-        email: Address that may still need signup confirmation.
-        email_redirect_to: Optional same-origin confirm landing URL (allowlisted).
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    email: str = Field(min_length=5, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    email_redirect_to: str | None = Field(default=None, max_length=2048)
-
-
 class RefreshRequest(BaseModel):
-    """JSON body for ``POST /auth/refresh`` (deferred under self-hosted HS256).
+    """Optional JSON body for ``POST /auth/refresh``.
 
-    Self-hosted local mode returns 501 (no external refresh-token store).
+    Renewal uses the current access JWT (bearer header or session cookie). The
+    body field is ignored and kept so older clients can still post it.
 
     Attributes:
-        refresh_token: Opaque refresh token from a prior session (unused locally).
+        refresh_token: Unused legacy field. Not accepted as a credential.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    refresh_token: str = Field(min_length=1, max_length=4096)
+    refresh_token: str | None = Field(default=None, min_length=1, max_length=4096)
 
 
 class LogoutRequest(BaseModel):
@@ -215,7 +202,7 @@ class UserResponse(BaseModel):
 
     Never includes password or other secrets. ``provider`` is the signup channel
     (email/Google/GitHub); ``auth_provider`` is the credential store label
-    (``local``, or legacy ``supabase``).
+    (always ``local``).
 
     Attributes:
         id: Tenant user id (JWT ``sub``).
@@ -224,7 +211,7 @@ class UserResponse(BaseModel):
         display_name: Optional human-readable name.
         phone: Optional phone from profile.
         provider: Signup / identity channel (``ProviderType``).
-        auth_provider: Credential store label (``local`` or legacy ``supabase``).
+        auth_provider: Credential store label (always ``local``).
         created_at: Row creation timestamp (required on the DTO).
     """
 
@@ -244,8 +231,7 @@ class UserResponse(BaseModel):
         """Build an API response from a model ``UsersDTO``.
 
         Maps ``provider_type`` (including legacy ``phone`` → ``email``) and
-        normalizes ``auth_provider`` to the wire literal. Unknown values map to
-        ``local`` (self-hosted default).
+        pins ``auth_provider`` to the ``local`` wire literal.
 
         Args:
             user: Persisted tenant user from ``UsersService``.
@@ -266,7 +252,6 @@ class UserResponse(BaseModel):
                 provider = ProviderType.EMAIL if raw == "phone" else ProviderType(raw)
             except ValueError:
                 provider = ProviderType.EMAIL
-        auth_provider: AuthProviderType = "supabase" if user.auth_provider == "supabase" else "local"
         return cls(
             id=user.id,
             username=user.username,
@@ -274,7 +259,7 @@ class UserResponse(BaseModel):
             display_name=user.display_name,
             phone=user.phone,
             provider=provider,
-            auth_provider=auth_provider,
+            auth_provider="local",
             created_at=user.created_at,
         )
 

@@ -28,7 +28,7 @@ SCRUBBED_ENV_PREFIXES = (
     "DATABASE_",
     "DB_",
     "JWT_",
-    "SUPABASE_",
+    "GOOGLE_OAUTH_",
     "GMAIL_",
     "REDIS_",
     "AI_AGENT_SHARED_SECRET",

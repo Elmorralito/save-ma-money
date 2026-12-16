@@ -35,6 +35,7 @@ vi.mock("@/api/categories", () => ({
 }));
 
 vi.mock("@/api/ingestion", () => ({
+  getGmailStatus: vi.fn(),
   getLatestIngestionRun: vi.fn(),
   listIngestionRuns: vi.fn(),
   listIngestionConnections: vi.fn(),
@@ -45,6 +46,14 @@ vi.mock("@/api/ingestion", () => ({
 }));
 
 beforeEach(() => {
+  vi.mocked(ingestionApi.getGmailStatus).mockResolvedValue({
+    state: "not_connected",
+    access_enabled: false,
+    error_code: null,
+    message: null,
+    mailbox_email: null,
+    checked_at: new Date().toISOString(),
+  });
   vi.mocked(aiApi.getAIConfig).mockResolvedValue({
     enabled: true,
     mode: "sidecar",
@@ -178,5 +187,258 @@ describe("EmailIngestionPage", () => {
     if (saveBtn) {
       await user.click(saveBtn);
     }
+  });
+
+  it("explains when Google consent left the Gmail permission unchecked", async () => {
+    render(
+      <QueryTestProvider>
+        <MemoryRouter initialEntries={["/settings?tab=integrations&gmail=scope_missing"]}>
+          <EmailIngestionPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/permission was left unchecked/i);
+    expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();
+  });
+
+  it("lets a connected user re-grant access with Reconnect", async () => {
+    vi.mocked(ingestionApi.listIngestionConnections).mockResolvedValue({
+      items: [
+        {
+          id: "99999999-9999-9999-9999-999999999999",
+          provider: "email",
+          flow_name: "papita-email-ingestion",
+          enabled: true,
+          lookback_hours: 72,
+          email_senders: ["nu.com.co"],
+          email_subjects: [],
+          email_source_label: null,
+          email_query: null,
+          parsing_rules: [],
+          gmail_connected_email: "me@example.com",
+          gmail_access_enabled: false,
+          gmail_connected: true,
+          created_at: null,
+          updated_at: null,
+        },
+      ],
+      limit: 20,
+      skip: 0,
+      total: 1,
+    });
+
+    render(
+      <QueryTestProvider>
+        <MemoryRouter>
+          <EmailIngestionPage />
+        </MemoryRouter>
+      </QueryTestProvider>,
+    );
+
+    expect(await screen.findByRole("button", { name: "Reconnect" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Revoke/i })).toBeInTheDocument();
+    expect(screen.getByText(/polling is paused/i)).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Last Gmail sync" })).not.toBeInTheDocument();
+  });
+
+  describe("last sync marker", () => {
+    const connectedConnection = {
+      id: "99999999-9999-9999-9999-999999999999",
+      provider: "email",
+      flow_name: "papita-email-ingestion",
+      enabled: true,
+      lookback_hours: 72,
+      email_senders: ["nu.com.co"],
+      email_subjects: [],
+      email_source_label: null,
+      email_query: null,
+      parsing_rules: [],
+      gmail_connected_email: "me@example.com",
+      gmail_access_enabled: true,
+      gmail_connected: true,
+      created_at: null,
+      updated_at: null,
+    };
+
+    const baseRun = {
+      id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      connection_id: connectedConnection.id,
+      status: "succeeded",
+      started_at: new Date(Date.now() - 12 * 60_000 - 2_000).toISOString(),
+      finished_at: new Date(Date.now() - 12 * 60_000).toISOString(),
+      fetched: 5,
+      created: 3,
+      updated: 1,
+      reactivated: 0,
+      failed: 0,
+      dead_lettered: 0,
+      acknowledged: 5,
+      dry_run_skipped: 0,
+    };
+
+    function renderPage() {
+      render(
+        <QueryTestProvider>
+          <MemoryRouter>
+            <EmailIngestionPage />
+          </MemoryRouter>
+        </QueryTestProvider>,
+      );
+    }
+
+    beforeEach(() => {
+      vi.mocked(ingestionApi.listIngestionConnections).mockResolvedValue({
+        items: [connectedConnection],
+        limit: 20,
+        skip: 0,
+        total: 1,
+      });
+    });
+
+    it("shows when the last ingestion ran, its status, and counts", async () => {
+      vi.mocked(ingestionApi.getLatestIngestionRun).mockResolvedValue(baseRun);
+
+      renderPage();
+
+      const marker = await screen.findByRole("status", { name: "Last Gmail sync" });
+      await waitFor(() => {
+        expect(marker).toHaveTextContent("Last sync 12 minutes ago");
+      });
+      expect(marker).toHaveTextContent("Succeeded");
+      expect(marker).toHaveTextContent("5 fetched · 4 saved");
+      expect(ingestionApi.getLatestIngestionRun).toHaveBeenCalledWith(
+        expect.objectContaining({ connection_id: connectedConnection.id }),
+      );
+    });
+
+    it("flags failed runs and runs that need attention", async () => {
+      vi.mocked(ingestionApi.getLatestIngestionRun).mockResolvedValue({
+        ...baseRun,
+        status: "failed",
+        fetched: 0,
+        created: 0,
+        updated: 0,
+        failed: 1,
+        dead_lettered: 2,
+      });
+
+      renderPage();
+
+      const marker = await screen.findByRole("status", { name: "Last Gmail sync" });
+      await waitFor(() => {
+        expect(marker).toHaveTextContent("Failed");
+      });
+      expect(marker).toHaveTextContent("3 need attention");
+    });
+
+    it("explains when no sync has been recorded yet", async () => {
+      vi.mocked(ingestionApi.getLatestIngestionRun).mockResolvedValue(null);
+
+      renderPage();
+
+      expect(await screen.findByText(/No sync recorded yet/i)).toBeInTheDocument();
+    });
+  });
+
+  describe("gmail api status marker", () => {
+    const connectedConnection = {
+      id: "99999999-9999-9999-9999-999999999999",
+      provider: "email",
+      flow_name: "papita-email-ingestion",
+      enabled: true,
+      lookback_hours: 72,
+      email_senders: ["nu.com.co"],
+      email_subjects: [],
+      email_source_label: null,
+      email_query: null,
+      parsing_rules: [],
+      gmail_connected_email: "me@example.com",
+      gmail_access_enabled: true,
+      gmail_connected: true,
+      created_at: null,
+      updated_at: null,
+    };
+
+    function renderPage() {
+      render(
+        <QueryTestProvider>
+          <MemoryRouter>
+            <EmailIngestionPage />
+          </MemoryRouter>
+        </QueryTestProvider>,
+      );
+    }
+
+    beforeEach(() => {
+      vi.mocked(ingestionApi.listIngestionConnections).mockResolvedValue({
+        items: [connectedConnection],
+        limit: 20,
+        skip: 0,
+        total: 1,
+      });
+      vi.mocked(ingestionApi.getLatestIngestionRun).mockResolvedValue(null);
+    });
+
+    it("confirms access is allowed and the Gmail API accepted the token", async () => {
+      vi.mocked(ingestionApi.getGmailStatus).mockResolvedValue({
+        state: "ok",
+        access_enabled: true,
+        error_code: null,
+        message: null,
+        mailbox_email: "me@example.com",
+        checked_at: new Date().toISOString(),
+      });
+
+      renderPage();
+
+      const marker = await screen.findByRole("status", { name: "Gmail API status" });
+      await waitFor(() => {
+        expect(marker).toHaveTextContent("Connected to Gmail API");
+      });
+      expect(marker).toHaveTextContent("Access allowed");
+      expect(marker).toHaveTextContent("me@example.com");
+      expect(marker).toHaveTextContent(/Checked/);
+    });
+
+    it("shows an actionable message when the Gmail API is not enabled", async () => {
+      vi.mocked(ingestionApi.getGmailStatus).mockResolvedValue({
+        state: "error",
+        access_enabled: true,
+        error_code: "api_disabled",
+        message: "Gmail API is not enabled on the Google Cloud project",
+        mailbox_email: null,
+        checked_at: new Date().toISOString(),
+      });
+
+      renderPage();
+
+      const marker = await screen.findByRole("status", { name: "Gmail API status" });
+      await waitFor(() => {
+        expect(marker).toHaveTextContent("Gmail API error");
+      });
+      expect(marker).toHaveTextContent(/Enable it, then click Re-check/);
+      expect(marker).not.toHaveTextContent("Connected to Gmail API");
+    });
+
+    it("marks access as blocked and does not claim API connectivity when the toggle is off", async () => {
+      vi.mocked(ingestionApi.getGmailStatus).mockResolvedValue({
+        state: "disabled",
+        access_enabled: false,
+        error_code: null,
+        message: null,
+        mailbox_email: null,
+        checked_at: new Date().toISOString(),
+      });
+
+      renderPage();
+
+      const marker = await screen.findByRole("status", { name: "Gmail API status" });
+      await waitFor(() => {
+        expect(marker).toHaveTextContent("Access blocked");
+      });
+      expect(marker).toHaveTextContent("Not checked");
+      expect(marker).not.toHaveTextContent("Connected to Gmail API");
+    });
   });
 });

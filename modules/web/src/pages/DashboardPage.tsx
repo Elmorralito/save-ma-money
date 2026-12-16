@@ -30,11 +30,19 @@ import { FinancialHealthScorecard } from "@/components/home/FinancialHealthScore
 import { LivePulseSection } from "@/components/home/LivePulseSection";
 import { APP_NAV_ITEMS } from "@/components/layout/navItems";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useLocale, useMessages } from "@/i18n/LocaleProvider";
 import { formatApiError } from "@/lib/formatApiError";
 import { formatDate } from "@/lib/formatDate";
 import { formatMoney } from "@/lib/formatMoney";
-import { formatRemainingDuration, secondsUntil } from "@/lib/formatRemainingDuration";
+import { secondsUntil } from "@/lib/formatRemainingDuration";
 import type { AccountResponse, TransactionResponse, UpcomingDueResponse } from "@/types/domain";
 
 const QUICK_LINKS = APP_NAV_ITEMS.filter((item) => item.to !== "/dashboard");
@@ -102,6 +110,7 @@ export function DashboardPage() {
   const pendingQuery = useQuery(transactionsListQueryOptions(PENDING_PARAMS));
   const inTransitQuery = useQuery(transactionsListQueryOptions(IN_TRANSIT_PARAMS));
   const duesQuery = useQuery(upcomingDuesQueryOptions(DUE_SOON_PARAMS));
+  const [confirmMarkPaid, setConfirmMarkPaid] = useState<UpcomingDueResponse | null>(null);
 
   const markPaidMutation = useMutation({
     mutationFn: (templateId: string) => markTemplatePaid(templateId),
@@ -111,7 +120,20 @@ export function DashboardPage() {
         markPaid: true,
         transactionId: txn.id,
       });
-      toast.success("Marked paid");
+      const due = confirmMarkPaid;
+      const currency =
+        (due?.template.from_account_id
+          ? accountsQuery.data?.items?.find((a) => a.id === due.template.from_account_id)?.currency
+          : null) ??
+        activeCurrency ??
+        txn.currency;
+      toast.success(
+        `${due?.template.name ?? "Payment"} · ${formatMoney(
+          due?.template.planned_amount ?? txn.amount,
+          currency,
+        )} marked paid`,
+      );
+      setConfirmMarkPaid(null);
     },
     onError: (err: unknown) => {
       toast.error(formatApiError(err));
@@ -122,6 +144,13 @@ export function DashboardPage() {
   const greetingName =
     user?.display_name?.trim() || user?.username?.trim() || user?.email?.split("@")[0] || null;
   const accounts = accountsQuery.data?.items ?? [];
+  const accountCurrencyById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const acc of accounts) {
+      map.set(acc.id, acc.currency);
+    }
+    return map;
+  }, [accounts]);
   const pendingMovements = pendingQuery.data?.items ?? [];
   const inTransitMovements = inTransitQuery.data?.items ?? [];
   const dueSoonAll = duesQuery.data?.items ?? [];
@@ -165,16 +194,7 @@ export function DashboardPage() {
             >
               <Link to="/reports">{m.viewSpendingReport}</Link>
             </Button>
-            <section
-              aria-label="Session status"
-              title="HttpOnly BFF session cookie lifetime"
-              className="rounded-xl border border-white/12 bg-white/[0.06] px-3.5 py-2 text-right text-white"
-            >
-              <p className="text-xs font-medium uppercase tracking-wide text-emerald-300/90">
-                {m.accessToken}
-              </p>
-              <SessionTtlCountdown expiresAt={sessionQuery.data?.access_expires_at ?? null} />
-            </section>
+            <SessionEndsHint expiresAt={sessionQuery.data?.access_expires_at ?? null} />
           </div>
         </div>
       </header>
@@ -283,9 +303,18 @@ export function DashboardPage() {
                 <DueSoonRow
                   key={`${due.template.id}-${due.due_date}`}
                   due={due}
-                  markPaidPending={markPaidMutation.isPending}
+                  currency={
+                    (due.template.from_account_id
+                      ? accountCurrencyById.get(due.template.from_account_id)
+                      : null) ??
+                    activeCurrency ??
+                    "COP"
+                  }
+                  markPaidPending={
+                    markPaidMutation.isPending && markPaidMutation.variables === due.template.id
+                  }
                   onMarkPaid={() => {
-                    markPaidMutation.mutate(due.template.id);
+                    setConfirmMarkPaid(due);
                   }}
                 />
               ))}
@@ -425,11 +454,62 @@ export function DashboardPage() {
           </section>
         </div>
       </div>
+
+      <Dialog
+        open={confirmMarkPaid !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmMarkPaid(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Mark {confirmMarkPaid?.template.name ?? "payment"} paid?</DialogTitle>
+            <DialogDescription>
+              Posts{" "}
+              {confirmMarkPaid
+                ? formatMoney(
+                    confirmMarkPaid.template.planned_amount,
+                    (confirmMarkPaid.template.from_account_id
+                      ? accountCurrencyById.get(confirmMarkPaid.template.from_account_id)
+                      : null) ??
+                      activeCurrency ??
+                      "COP",
+                  )
+                : ""}{" "}
+              to your ledger for due {confirmMarkPaid ? formatDate(confirmMarkPaid.due_date) : ""}.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setConfirmMarkPaid(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={markPaidMutation.isPending || !confirmMarkPaid}
+              onClick={() => {
+                if (confirmMarkPaid) {
+                  markPaidMutation.mutate(confirmMarkPaid.template.id);
+                }
+              }}
+            >
+              {markPaidMutation.isPending ? "Posting…" : "Mark paid"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
-function SessionTtlCountdown({ expiresAt }: { expiresAt: number | null }) {
+/** Quiet session expiry hint; renders nothing when the server did not report an expiry. */
+function SessionEndsHint({ expiresAt }: { expiresAt: number | null }) {
+  const m = useMessages().dashboard;
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -438,30 +518,29 @@ function SessionTtlCountdown({ expiresAt }: { expiresAt: number | null }) {
     }
     const id = window.setInterval(() => {
       setNowMs(Date.now());
-    }, 1000);
+    }, 30_000);
     return () => {
       window.clearInterval(id);
     };
   }, [expiresAt]);
 
-  if (expiresAt === null) {
-    return <p className="mt-0.5 text-sm text-white/70">Session lifetime unavailable</p>;
+  if (expiresAt === null || !Number.isFinite(expiresAt)) {
+    return null;
   }
 
   const remaining = secondsUntil(expiresAt, nowMs);
-  const label = formatRemainingDuration(remaining);
   const isExpired = remaining <= 0;
+  const minutes = Math.floor(remaining / 60);
+  const label =
+    minutes >= 60
+      ? `${String(Math.floor(minutes / 60))}h ${String(minutes % 60).padStart(2, "0")}m`
+      : minutes >= 1
+        ? `${String(minutes)}m`
+        : m.sessionEndsSoon;
 
   return (
-    <p className="mt-0.5 text-sm" data-testid="session-ttl">
-      <span className="text-white/65">Time left to live: </span>
-      <span
-        className={
-          isExpired ? "font-medium text-rose-300" : "font-semibold tabular-nums text-emerald-300"
-        }
-      >
-        {label}
-      </span>
+    <p className="text-xs text-white/55 tabular-nums" data-testid="session-ttl">
+      {isExpired ? m.sessionExpired : `${m.sessionEndsIn} ${label}`}
     </p>
   );
 }
@@ -632,15 +711,30 @@ function PendingMovementRow({ movement }: { movement: TransactionResponse }) {
   );
 }
 
+function dueUrgency(dueDate: string): { label: string; className: string } | null {
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  if (dueDate < todayIso) {
+    return { label: "Overdue", className: "bg-destructive/15 text-destructive" };
+  }
+  if (dueDate === todayIso) {
+    return { label: "Due today", className: "bg-warning-soft text-warning" };
+  }
+  return null;
+}
+
 function DueSoonRow({
   due,
+  currency,
   markPaidPending,
   onMarkPaid,
 }: {
   due: UpcomingDueResponse;
+  currency: string;
   markPaidPending: boolean;
   onMarkPaid: () => void;
 }) {
+  const urgency = due.is_paid ? null : dueUrgency(due.due_date);
   return (
     <li className="space-y-1 py-2 text-sm">
       <div className="flex items-baseline justify-between gap-3">
@@ -651,11 +745,25 @@ function DueSoonRow({
           {due.template.name}
         </Link>
         <span className="shrink-0 tabular-nums text-muted-foreground">
-          {formatMoney(due.template.planned_amount, "USD")}
+          {formatMoney(due.template.planned_amount, currency)}
         </span>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">Due {formatDate(due.due_date)}</p>
+        <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>Due {formatDate(due.due_date)}</span>
+          {urgency ? (
+            <span
+              className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${urgency.className}`}
+            >
+              {urgency.label}
+            </span>
+          ) : null}
+          {due.is_paid ? (
+            <span className="inline-flex rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success">
+              Paid
+            </span>
+          ) : null}
+        </p>
         <Button
           type="button"
           size="sm"

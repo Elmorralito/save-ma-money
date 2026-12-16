@@ -15,7 +15,9 @@ from fastapi.security import OAuth2PasswordBearer
 
 from papita_txnsapi.config.settings import Settings, get_settings
 from papita_txnsapi.core.auth_provider import AuthProvider, build_auth_provider
+from papita_txnsapi.core.redis import get_redis_from_app
 from papita_txnsapi.core.security import AuthSecurityManager
+from papita_txnsapi.core.session_revocation import SESSION_ID_CLAIM, is_session_revoked
 from papita_txnsapi.dependencies.services import get_users_service
 from papita_txnsmodel.access.users.dto import UsersDTO
 from papita_txnsmodel.services.users import UsersService
@@ -57,6 +59,14 @@ def get_current_owner(
     auth_manager = AuthSecurityManager(settings)
     payload = auth_manager.decode_token(resolved_token, expected_type=settings.JWT_TOKEN_TYPE)
     if payload is None or "sub" not in payload:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers=_UNAUTHORIZED_HEADERS,
+        )
+
+    session_id = payload.get(SESSION_ID_CLAIM)
+    if isinstance(session_id, str) and is_session_revoked(get_redis_from_app(request.app), session_id):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",

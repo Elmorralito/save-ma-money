@@ -200,3 +200,84 @@ def test_connection_api_rejects_query_injection_and_unsafe_inputs(ingestion_clie
     assert test_client.put("/api/v1/ingestion/connections", json={"lookback_hours": 9999}).status_code == 422
     # Arbitrary provider/flow_name rejected.
     assert test_client.put("/api/v1/ingestion/connections", json={"provider": "arbitrary"}).status_code == 422
+
+
+def test_gmail_status_reports_not_connected_without_connection(ingestion_client) -> None:
+    """No email connection row means the status endpoint answers not_connected (probe skips Google)."""
+    test_client, _owner, mock_connections, _mock_runs = ingestion_client
+    mock_connections.get_connection_by_natural_key.return_value = None
+
+    res = test_client.get("/api/v1/ingestion/gmail/status")
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["state"] == "not_connected"
+    assert body["access_enabled"] is False
+    assert body["error_code"] is None
+
+
+def test_gmail_status_maps_probe_error_to_response(ingestion_client, monkeypatch) -> None:
+    """A classified probe failure is returned with its error_code and no token material."""
+    from papita_ingestor_email.gmail_probe import GmailProbeErrorCode, GmailProbeResult, GmailProbeState
+
+    test_client, owner, mock_connections, _mock_runs = ingestion_client
+    mock_connections.get_connection_by_natural_key.return_value = _connection_dto(owner)
+    monkeypatch.setattr(
+        "papita_txnsapi.routers.v1.ingestion.probe_gmail_connection_cached",
+        lambda _conn: GmailProbeResult(
+            state=GmailProbeState.ERROR,
+            access_enabled=True,
+            error_code=GmailProbeErrorCode.API_DISABLED,
+            message="Gmail API is not enabled on the Google Cloud project",
+        ),
+    )
+
+    res = test_client.get("/api/v1/ingestion/gmail/status")
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["state"] == "error"
+    assert body["error_code"] == "api_disabled"
+    assert body["access_enabled"] is True
+    assert "refresh" not in str(body).lower()
+
+
+def test_email_test_parse_rejects_exponential_user_regex(ingestion_client) -> None:
+    """Repeated alternation groups are refused at validation, before any evaluation."""
+    test_client, _owner, _mock_connections, _mock_runs = ingestion_client
+
+    res = test_client.post(
+        "/api/v1/ingestion/email/test-parse",
+        json={
+            "sender": "alerts@bank.example",
+            "body": "a" * 64 + "b",
+            "rules": [{"name": "evil", "parser_mode": "custom_regex", "amount_regex": "(a|aa)+$"}],
+        },
+    )
+
+    assert res.status_code == 422
+
+
+def test_email_test_parse_times_out_slow_user_regex(ingestion_client) -> None:
+    """A pattern that slips past the heuristic is cut off instead of blocking the API process."""
+    import time
+
+    test_client, _owner, _mock_connections, _mock_runs = ingestion_client
+    started = time.monotonic()
+
+    res = test_client.post(
+        "/api/v1/ingestion/email/test-parse",
+        json={
+            "sender": "alerts@bank.example",
+            "body": "1" * 16_000,
+            "rules": [
+                {"name": "slow", "parser_mode": "custom_regex", "amount_regex": r"[\d.]*[\d,]*[\d.]*[\d,]*[a-z]"}
+            ],
+        },
+    )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["matched"] is False
+    assert "too long" in body["error"]
+    assert time.monotonic() - started < 5

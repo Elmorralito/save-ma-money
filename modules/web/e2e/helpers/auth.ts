@@ -3,12 +3,21 @@ import type { Page } from "@playwright/test";
 import type { E2ESeed } from "../fixtures";
 
 /** Sign in through the SPA BFF cookie path (PPT-049 / PPT-060 confirmed-user assumption). */
+/**
+ * Sign the seed user in through the API so the BFF session cookie lands in the browser context.
+ *
+ * Default SPA login is Google-only. Password UI needs VITE_PASSWORD_AUTH_ENABLED=true matching API PASSWORD_AUTH_ENABLED=true
+ * (set by the Web E2E workflow). `page.request` shares cookies with the page, so the app loads authenticated.
+ * The error message never includes the password.
+ */
 export async function loginWithSeed(page: Page, seed: E2ESeed): Promise<void> {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill(seed.email);
-  await page.getByLabel("Password", { exact: true }).fill(seed.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL(/\/(dashboard)?$/);
+  const response = await page.request.post("/api/v1/auth/login", {
+    form: { username: seed.email, password: seed.password },
+  });
+  if (!response.ok()) {
+    throw new Error(`API login for the e2e seed user failed with HTTP ${response.status()}`);
+  }
+  await page.goto("/");
   // Dashboard h1 is "Welcome back, …" once session user loads; "Dashboard" only while pending.
   await page.getByRole("heading", { name: /^(Dashboard|Welcome back,)/ }).waitFor();
 }

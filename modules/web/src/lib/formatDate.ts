@@ -51,3 +51,37 @@ export function formatDateTime(value: string | number | Date, locale?: string): 
     return date.toISOString();
   }
 }
+
+const RELATIVE_UNITS: ReadonlyArray<{ unit: Intl.RelativeTimeFormatUnit; seconds: number }> = [
+  { unit: "day", seconds: 86_400 },
+  { unit: "hour", seconds: 3_600 },
+  { unit: "minute", seconds: 60 },
+];
+
+/**
+ * Format how long ago (or from now) a timestamp is, e.g. "12 minutes ago" (presentation only).
+ *
+ * Values under one minute resolve to the locale's "now" wording. Future timestamps (clock skew)
+ * are clamped to "now" so a freshly written server time never renders as "in 2 seconds".
+ */
+export function formatRelativeTime(
+  value: string | number | Date,
+  locale?: string,
+  now: number = Date.now(),
+): string {
+  const date = toDisplayDate(value);
+  if (date === null) {
+    return typeof value === "string" ? value : "";
+  }
+  const elapsedSeconds = Math.max(0, Math.round((now - date.getTime()) / 1000));
+  const match = RELATIVE_UNITS.find(({ seconds }) => elapsedSeconds >= seconds);
+  try {
+    const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+    if (match === undefined) {
+      return formatter.format(0, "second");
+    }
+    return formatter.format(-Math.floor(elapsedSeconds / match.seconds), match.unit);
+  } catch {
+    return date.toISOString();
+  }
+}

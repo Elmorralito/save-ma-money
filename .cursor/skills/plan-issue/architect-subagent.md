@@ -78,7 +78,7 @@ Your job: architectural overview + validate EACH numbered strategy point. Do not
 - Model owns domain rules (papita_txnsmodel); API routers = auth + schema map + owner scoping only.
 - Web = UI + TanStack Query + BFF cookies; no TS port of model services.
 - Schema papita_transactions; soft delete active/deleted_at.
-- B0 Docker Postgres default acceptance; Supabase Auth ≠ Supabase PG gate.
+- B0 Docker Postgres default acceptance; hosted PG/pooler is not an acceptance gate.
 - Prefer repo/issue evidence; label assumptions.
 
 ## Required work

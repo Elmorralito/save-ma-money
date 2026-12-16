@@ -30,7 +30,7 @@ export default function globalSetup(): void {
     } catch (error) {
       lastError = error;
       if (attempt < MAX_ATTEMPTS) {
-        // Supabase/local Auth can briefly 401 under burst login from prior e2e runs.
+        // Local Auth can briefly 401 under burst login from prior e2e runs.
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000 * attempt);
       }
     }

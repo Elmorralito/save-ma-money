@@ -25,6 +25,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { useLocale } from "@/i18n/LocaleProvider";
 import { formatApiError } from "@/lib/formatApiError";
 import type { TransactionTemplateResponse } from "@/types/domain";
 
@@ -45,6 +46,8 @@ type PaymentDueFormBodyProps = {
 
 function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBodyProps) {
   const queryClient = useQueryClient();
+  const { messages } = useLocale();
+  const fm = messages.paymentDues.form;
   const accountsQuery = useQuery(accountsListQueryOptions(PICKER_PARAMS));
   const categoriesQuery = useQuery(categoriesListQueryOptions(PICKER_PARAMS));
   const [form, setForm] = useState<PaymentDueFormState>(() =>
@@ -64,7 +67,7 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
     },
     onSuccess: async (saved) => {
       await invalidateAfterTemplateWrite(queryClient, { templateId: saved.id });
-      toast.success(mode === "create" ? "Payment due created" : "Payment due updated");
+      toast.success(mode === "create" ? fm.createdToast : fm.updatedToast);
       onOpenChange(false);
     },
     onError: (err: unknown) => {
@@ -83,7 +86,7 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
         toTransactionTemplateUpdate(form);
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Invalid form");
+      setError(err instanceof Error ? err.message : fm.invalidForm);
       return;
     }
     mutation.mutate();
@@ -96,24 +99,25 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
   const idPrefix = mode === "create" ? "due-create" : "due-edit";
   const accounts = accountsQuery.data?.items ?? [];
   const categories = categoriesQuery.data?.items ?? [];
+  const linkedAccount = accounts.find((account) => account.id === form.from_account_id);
 
   return (
     <form className="space-y-4" onSubmit={onSubmit}>
       <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-name`}>Name</Label>
+        <Label htmlFor={`${idPrefix}-name`}>{fm.name}</Label>
         <Input
           id={`${idPrefix}-name`}
           value={form.name}
           onChange={(event) => {
             patch({ name: event.target.value });
           }}
-          placeholder="Rent, credit card, utilities…"
+          placeholder={fm.namePlaceholder}
           required
         />
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-description`}>Description</Label>
+        <Label htmlFor={`${idPrefix}-description`}>{fm.descriptionField}</Label>
         <Input
           id={`${idPrefix}-description`}
           value={form.description}
@@ -125,7 +129,7 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-category`}>Category</Label>
+          <Label htmlFor={`${idPrefix}-category`}>{fm.category}</Label>
           <NativeSelect
             id={`${idPrefix}-category`}
             value={form.category_id}
@@ -134,7 +138,7 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
             }}
             required
           >
-            <option value="">Select category</option>
+            <option value="">{fm.selectCategory}</option>
             {categories.map((category) => (
               <option key={category.id} value={category.id}>
                 {category.name}
@@ -143,7 +147,7 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
           </NativeSelect>
         </div>
         <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-from-account`}>Pay from (optional)</Label>
+          <Label htmlFor={`${idPrefix}-from-account`}>{fm.payFrom}</Label>
           <NativeSelect
             id={`${idPrefix}-from-account`}
             value={form.from_account_id}
@@ -151,7 +155,7 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
               patch({ from_account_id: event.target.value });
             }}
           >
-            <option value="">Not set</option>
+            <option value="">{fm.notSet}</option>
             {accounts.map((account) => (
               <option key={account.id} value={account.id}>
                 {account.name}
@@ -163,19 +167,35 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-amount`}>Planned amount</Label>
-          <Input
-            id={`${idPrefix}-amount`}
-            inputMode="decimal"
-            value={form.planned_amount}
-            onChange={(event) => {
-              patch({ planned_amount: event.target.value });
-            }}
-            required
-          />
+          <Label htmlFor={`${idPrefix}-amount`}>{fm.plannedAmount}</Label>
+          <div className="flex items-center gap-2">
+            <Input
+              id={`${idPrefix}-amount`}
+              inputMode="decimal"
+              value={form.planned_amount}
+              onChange={(event) => {
+                patch({ planned_amount: event.target.value });
+              }}
+              aria-describedby={`${idPrefix}-currency-hint`}
+              required
+            />
+            {linkedAccount ? (
+              <span
+                id={`${idPrefix}-currency-hint`}
+                className="shrink-0 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-xs font-medium tabular-nums text-muted-foreground"
+              >
+                {linkedAccount.currency}
+              </span>
+            ) : null}
+          </div>
+          {linkedAccount ? null : (
+            <p id={`${idPrefix}-currency-hint`} className="text-xs text-muted-foreground">
+              {fm.currencyFollowsAccount}
+            </p>
+          )}
         </div>
         <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-schedule`}>Schedule</Label>
+          <Label htmlFor={`${idPrefix}-schedule`}>{fm.schedule}</Label>
           <NativeSelect
             id={`${idPrefix}-schedule`}
             value={form.schedule}
@@ -183,8 +203,8 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
               patch({ schedule: event.target.value as PaymentDueSchedule });
             }}
           >
-            <option value="recurring">Recurring monthly</option>
-            <option value="one_off">One-off deadline</option>
+            <option value="recurring">{fm.recurring}</option>
+            <option value="one_off">{fm.oneOffDeadline}</option>
           </NativeSelect>
         </div>
       </div>
@@ -192,7 +212,7 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
       {form.schedule === "recurring" ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
-            <Label htmlFor={`${idPrefix}-planned-day`}>Day of month</Label>
+            <Label htmlFor={`${idPrefix}-planned-day`}>{fm.dayOfMonth}</Label>
             <Input
               id={`${idPrefix}-planned-day`}
               inputMode="numeric"
@@ -213,12 +233,12 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
                 patch({ use_month_end: event.target.checked });
               }}
             />
-            <Label htmlFor={`${idPrefix}-month-end`}>Use month end</Label>
+            <Label htmlFor={`${idPrefix}-month-end`}>{fm.useMonthEnd}</Label>
           </div>
         </div>
       ) : (
         <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-due-date`}>Due date</Label>
+          <Label htmlFor={`${idPrefix}-due-date`}>{fm.dueDate}</Label>
           <Input
             id={`${idPrefix}-due-date`}
             type="date"
@@ -233,7 +253,7 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-remind`}>Remind days before</Label>
+          <Label htmlFor={`${idPrefix}-remind`}>{fm.remindDaysBefore}</Label>
           <Input
             id={`${idPrefix}-remind`}
             inputMode="numeric"
@@ -241,18 +261,18 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
             onChange={(event) => {
               patch({ remind_days_before: event.target.value });
             }}
-            placeholder="Optional"
+            placeholder={fm.optional}
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-tags`}>Tags</Label>
+          <Label htmlFor={`${idPrefix}-tags`}>{fm.tags}</Label>
           <Input
             id={`${idPrefix}-tags`}
             value={form.tags}
             onChange={(event) => {
               patch({ tags: event.target.value });
             }}
-            placeholder="comma, separated"
+            placeholder={fm.tagsPlaceholder}
           />
         </div>
       </div>
@@ -267,7 +287,7 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
               patch({ is_active: event.target.checked });
             }}
           />
-          <Label htmlFor={`${idPrefix}-active`}>Active</Label>
+          <Label htmlFor={`${idPrefix}-active`}>{fm.active}</Label>
         </div>
       ) : null}
 
@@ -285,10 +305,10 @@ function PaymentDueFormBody({ mode, template, onOpenChange }: PaymentDueFormBody
             onOpenChange(false);
           }}
         >
-          Cancel
+          {fm.cancel}
         </Button>
         <Button type="submit" disabled={mutation.isPending}>
-          {mutation.isPending ? "Saving…" : "Save"}
+          {mutation.isPending ? fm.saving : fm.save}
         </Button>
       </DialogFooter>
     </form>
@@ -301,17 +321,16 @@ export function PaymentDueFormDialog({
   mode,
   template,
 }: PaymentDueFormDialogProps) {
+  const { messages } = useLocale();
+  const fm = messages.paymentDues.form;
   const formKey = mode === "edit" ? (template?.id ?? "edit") : "create";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{mode === "create" ? "New payment due" : "Edit payment due"}</DialogTitle>
-          <DialogDescription>
-            Recurring bills and one-off deadlines. Due dates and mark-paid live in the API — this
-            screen only collects the fields.
-          </DialogDescription>
+          <DialogTitle>{mode === "create" ? fm.createTitle : fm.editTitle}</DialogTitle>
+          <DialogDescription>{fm.description}</DialogDescription>
         </DialogHeader>
         {open ? (
           <PaymentDueFormBody

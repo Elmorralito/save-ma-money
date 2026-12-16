@@ -79,7 +79,7 @@ def test_scrubbed_subprocess_env_strips_secrets() -> None:
             "HOME": "/home/user",
             "DATABASE_URL": "postgresql://secret",
             "JWT_SECRET_KEY": "super-secret",
-            "SUPABASE_SERVICE_ROLE_KEY": "service-key",
+            "GOOGLE_OAUTH_CLIENT_SECRET": "oauth-secret",
             "GMAIL_REFRESH_TOKEN": "refresh-token",
             "AI_AGENT_SHARED_SECRET": "sidecar-secret",
             "REDIS_URL": "redis://secret",

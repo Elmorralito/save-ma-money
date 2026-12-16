@@ -144,6 +144,7 @@ class ReportService(BaseModel):
             category_id=category_id,
             status=status,
             exclude_transfer=False,
+            exclude_balance_adjustments=True,
             **kwargs,
         )
         if getattr(records, "empty", True):

@@ -53,7 +53,7 @@ EXAMPLES:
     $(basename "$0") upgrade --docker-rm
     $(basename "$0") downgrade -av head^1
     $(basename "$0") upgrade --url "postgresql+psycopg2://user:pass@host:5432/db"
-    # B1 / Supabase: use the direct (non-pooler) migrations URL — never :6543
+    # Hosted Postgres behind a pooler: use the direct (non-pooler) migrations URL — never :6543
     $(basename "$0") upgrade --env staging --url "\$DATABASE_URL_MIGRATIONS"
     $(basename "$0") version -m "Add column" --skip-docker
     $(basename "$0") down --docker-frm

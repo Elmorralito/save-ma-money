@@ -5,8 +5,8 @@ Strategy A (locked): HTTP against a running Compose API using the Bearer token
 path. Playwright (#121) still exercises BFF cookie login in the browser.
 
 Requires ``./deploy/scripts/deploy-dev.sh up --build`` (or equivalent). Default B0 path uses
-``AUTH_PROVIDER=local``. For Supabase, set ``E2E_SKIP_REGISTER=1`` and provide
-a pre-confirmed ``E2E_USER_EMAIL`` / ``E2E_USER_PASSWORD``.
+``AUTH_PROVIDER=local``. To reuse an existing account, set ``E2E_SKIP_REGISTER=1`` and provide
+a pre-provisioned ``E2E_USER_EMAIL`` / ``E2E_USER_PASSWORD``.
 
 Writes ``modules/web/e2e/.auth/seed.json`` (gitignored) for #121 consumers.
 
@@ -205,6 +205,8 @@ def _register_or_login(
                 "display_name": "E2E Owner",
             },
         )
+        if status == 403:
+            raise SeedError("Register refused (HTTP 403): set PASSWORD_AUTH_ENABLED=true on the API")
         if status not in {201, 409, 422}:
             raise SeedError(f"Register failed HTTP {status}: {body}")
 
@@ -213,6 +215,8 @@ def _register_or_login(
         _api(base, "/api/v1/auth/login"),
         form_body={"username": email, "password": password},
     )
+    if status == 403:
+        raise SeedError("Login refused (HTTP 403): set PASSWORD_AUTH_ENABLED=true on the API")
     login = _require_ok(status, body, expected={200}, action="Login")
     if not isinstance(login, dict) or "access_token" not in login:
         raise SeedError(f"Login response missing access_token: {login}")

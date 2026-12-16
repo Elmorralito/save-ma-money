@@ -19,6 +19,7 @@ from papita_txnsmodel.database.session import DatabaseSessionManager, get_sessio
 from papita_txnsmodel.services.account_details import TradingAccountDetailsService
 from papita_txnsmodel.services.account_financing import AccountFinancingService
 from papita_txnsmodel.services.accounts import AccountsService
+from papita_txnsmodel.services.balance_adjustments import BalanceAdjustmentService
 from papita_txnsmodel.services.categories import CategoriesService
 from papita_txnsmodel.services.ibkr_import import IBKRImportService
 from papita_txnsmodel.services.ingestion import IngestionBridgeService
@@ -130,6 +131,18 @@ def get_transactions_service(
     )
     _transactions_service_by_manager[key] = wired
     return wired
+
+
+def get_balance_adjustment_service(
+    connector: Annotated[DatabaseSessionManager, Depends(get_session_manager_dep)],
+) -> BalanceAdjustmentService:
+    """Build ``BalanceAdjustmentService`` sharing the wired transactions/accounts/categories services."""
+    transactions = get_transactions_service(connector)
+    return BalanceAdjustmentService(
+        accounts_service=transactions.accounts_service,
+        categories_service=transactions.categories_service,
+        transactions_service=transactions,
+    )
 
 
 def get_report_service(

@@ -22,7 +22,6 @@ vi.mock("@/api/auth", () => ({
   bffLogout: vi.fn(),
   bffRegister: vi.fn(),
   bffRefresh: vi.fn(),
-  bffResendConfirmation: vi.fn(),
   bffOAuthStartUrl: vi.fn(() => "/api/v1/auth/oauth/google"),
 }));
 
@@ -167,7 +166,7 @@ describe("auth routing", () => {
     });
   });
 
-  it("renders the login page", () => {
+  it("renders the login page", async () => {
     render(
       <QueryTestProvider>
         <MemoryRouter initialEntries={["/login"]}>
@@ -179,7 +178,9 @@ describe("auth routing", () => {
         </MemoryRouter>
       </QueryTestProvider>,
     );
-    expect(screen.getByRole("heading", { level: 1, name: "Sign in" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Sign in" })).toBeInTheDocument();
+    });
   });
 });
 
@@ -357,7 +358,8 @@ describe("DashboardPage (authenticated)", () => {
         screen.getByRole("heading", { level: 1, name: /Welcome back, tester/i }),
       ).toBeInTheDocument();
     });
-    expect(screen.getByTestId("session-ttl")).toHaveTextContent(/Time left to live:/i);
+    expect(screen.getByTestId("session-ttl")).toHaveTextContent(/Session ends in/i);
+    expect(screen.queryByText(/access token/i)).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Accounts" })).toHaveTextContent("Checking");
     expect(screen.getByRole("region", { name: "Pending transfers" })).toHaveTextContent(
       "Rent hold",

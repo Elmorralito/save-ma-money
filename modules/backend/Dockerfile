@@ -9,7 +9,8 @@
 FROM python:3.14-slim AS builder
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DEFAULT_TIMEOUT=120
 
 WORKDIR /build
 
@@ -20,10 +21,15 @@ RUN apt-get update \
 
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
+COPY docker/sitecustomize.py /tmp/sitecustomize.py
 
 # Install into an isolated venv, upgrade patched transitive deps, and strip pip/packaging
 # tooling so Trivy does not flag pip/_vendor CVEs in the runtime image.
+# sitecustomize.py restricts TLS to X25519 on OpenSSL 3.5+ (see the file's docstring); it is
+# installed before pip runs so the build's own HTTPS calls get the same workaround as runtime.
 RUN python -m venv /opt/venv \
+    && cp /tmp/sitecustomize.py "$(/opt/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/sitecustomize.py" \
+    && rm /tmp/sitecustomize.py \
     && /opt/venv/bin/pip install . \
     && /opt/venv/bin/pip install --upgrade "msgpack>=1.2.3" "urllib3>=2.8.0" \
     && /opt/venv/bin/pip uninstall -y pip \

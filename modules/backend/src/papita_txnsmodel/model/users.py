@@ -30,7 +30,7 @@ class Users(BaseSQLModel, table=True):  # type: ignore
         username: Display / login handle for the app profile.
         email: Canonical login email (unique).
         password: Argon2 hash for email/password signup; ``None`` for OAuth-only.
-        auth_provider: ``local`` (self-hosted); legacy rows may still say ``supabase``.
+        auth_provider: Identity authority; always ``local`` (self-hosted).
         display_name: Optional human-readable name from registration / IdP.
         phone: Optional phone number for profile lookup.
         provider_type: Signup channel — ``email``, ``google``, or ``github``.
@@ -42,8 +42,8 @@ class Users(BaseSQLModel, table=True):  # type: ignore
     id: uuid.UUID = Field(
         primary_key=True,
         index=True,
-        description="Supabase Auth user id (auth.users.id / JWT sub)",
-        sa_column_kwargs={"comment": "Supabase Auth user id (auth.users.id / JWT sub)"},
+        description="User id (JWT sub)",
+        sa_column_kwargs={"comment": "User id (JWT sub)"},
     )
     username: str = Field(nullable=False, index=True, unique=True)
     email: str = Field(nullable=False, index=True, unique=True)
@@ -54,7 +54,7 @@ class Users(BaseSQLModel, table=True):  # type: ignore
         nullable=False,
         sa_column_kwargs={
             "server_default": text("'local'"),
-            "comment": "Identity authority: local | legacy supabase",
+            "comment": "Identity authority: local (password and/or Google OAuth)",
         },
     )
     display_name: str | None = Field(default=None, max_length=255, nullable=True)

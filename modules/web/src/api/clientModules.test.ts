@@ -292,7 +292,6 @@ describe("API modules & globalSearch helpers", () => {
     await transactionTemplatesApi.clearTemplatePaid("tmpl-1");
 
     await authApi.bffRegister({ email: "a@b.com", password: "Password123!" });
-    await authApi.bffResendConfirmation({ email: "a@b.com" });
     await authApi.bffRefresh();
     await authApi.bffLogout();
     expect(authApi.bffOAuthStartUrl("google", "/reports")).toContain("/api/v1/auth/oauth/google");

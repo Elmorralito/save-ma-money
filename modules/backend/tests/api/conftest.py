@@ -13,7 +13,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../s
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-minimum-32-characters")
-# Force local HS256 for unit tests even when environments/local/.env has supabase Auth.
+os.environ.setdefault("GMAIL_TOKEN_ENCRYPTION_KEY", "test-gmail-token-encryption-key-not-for-prod")
+# Most auth tests exercise password register/login; tests for the default (off) override this.
+os.environ.setdefault("PASSWORD_AUTH_ENABLED", "true")
+# Force local HS256 for unit tests even when environments/local/.env configures Google OAuth.
 os.environ["AUTH_PROVIDER"] = "local"
 # TestClient is HTTP — Secure cookies are not stored/sent; keep BFF cookies usable in CI
 # even when DEBUG=false (CI default) would otherwise imply Secure cookies.
@@ -36,6 +39,7 @@ from auth_helpers import make_user
 
 from papita_txnsapi.config.settings import get_settings
 from papita_txnsapi.core.security import AuthSecurityManager
+from papita_txnsapi.core.session_revocation import clear_local_revocations
 from papita_txnsapi.dependencies.services import (
     clear_transaction_templates_service_cache,
     clear_transactions_service_cache,
@@ -49,6 +53,7 @@ def _clear_auth_singletons() -> None:
     """Reset Settings cache and AuthSecurityManager after env/provider changes."""
     get_settings.cache_clear()
     AuthSecurityManager.reset_instances()
+    clear_local_revocations()
     clear_transactions_service_cache()
     clear_transaction_templates_service_cache()
 

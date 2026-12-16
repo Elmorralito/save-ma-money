@@ -2,6 +2,7 @@
 # Local Docker Compose stack wrapper (replaces the old Makefile targets).
 #
 #   ./deploy/scripts/deploy-dev.sh up [--build] [--profile NAME] [SERVICE...]
+#   ./deploy/scripts/deploy-dev.sh up --profile ingestor-orchestrator ingestor-orchestrator
 #   ./deploy/scripts/deploy-dev.sh down
 #   ./deploy/scripts/deploy-dev.sh logs [SERVICE...]
 #   ./deploy/scripts/deploy-dev.sh wait          # block until the API answers /health/live
@@ -51,8 +52,27 @@ shift
 case "${action}" in
   up)
     require_docker
-    "${COMPOSE[@]}" up -d "$@"
-    if [[ "$*" != *ingestor* ]]; then
+    profiles=()
+    args=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --profile)
+          [[ $# -ge 2 ]] || usage
+          profiles+=(--profile "$2")
+          shift 2
+          ;;
+        --profile=*)
+          profiles+=(--profile "${1#*=}")
+          shift
+          ;;
+        *)
+          args+=("$1")
+          shift
+          ;;
+      esac
+    done
+    "${COMPOSE[@]}" "${profiles[@]}" up -d "${args[@]}"
+    if [[ "${args[*]:-}" != *ingestor* ]]; then
       wait_for_api
     fi
     ;;

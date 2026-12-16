@@ -14,6 +14,7 @@ export const CASHFLOW_BUCKET_SLUGS = [
   "savings",
   "capital_deployment",
   "non_operating_inflow",
+  "non_operating_adjustment",
 ] as const;
 
 export type CashflowBucketSlug = (typeof CASHFLOW_BUCKET_SLUGS)[number];
@@ -28,4 +29,5 @@ export const CASHFLOW_BUCKET_LABELS: Record<CashflowBucketSlug, string> = {
   savings: "Savings",
   capital_deployment: "Capital deployment",
   non_operating_inflow: "Non-operating inflow",
+  non_operating_adjustment: "Balance correction",
 };

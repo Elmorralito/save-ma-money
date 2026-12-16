@@ -3,7 +3,6 @@ import type { CategoryCreate, CategoryResponse, CategoryUpdate } from "@/types/d
 
 export type CategoryFormState = {
   name: string;
-  description: string;
   category_type: CategoryTypeSlug;
   cashflow_bucket: "" | CashflowBucketSlug;
   parent_id: string;
@@ -17,7 +16,6 @@ export function emptyCategoryFormState(
 ): CategoryFormState {
   return {
     name: "",
-    description: "",
     category_type: "expense",
     cashflow_bucket: "",
     parent_id: "",
@@ -31,7 +29,6 @@ export function emptyCategoryFormState(
 export function categoryFormFromResponse(category: CategoryResponse): CategoryFormState {
   return emptyCategoryFormState({
     name: category.name,
-    description: "",
     category_type: category.category_type as CategoryTypeSlug,
     cashflow_bucket: (category.cashflow_bucket ?? "") as "" | CashflowBucketSlug,
     parent_id: category.parent_id ?? "",
@@ -44,7 +41,8 @@ export function categoryFormFromResponse(category: CategoryResponse): CategoryFo
 export function toCategoryCreate(state: CategoryFormState): CategoryCreate {
   return {
     name: state.name.trim(),
-    description: state.description,
+    // API requires `description` on create; CategoryResponse does not round-trip it, so the form omits it.
+    description: "",
     category_type: state.category_type,
     cashflow_bucket: state.cashflow_bucket || null,
     parent_id: state.parent_id.trim() || null,
@@ -54,8 +52,7 @@ export function toCategoryCreate(state: CategoryFormState): CategoryCreate {
 }
 
 export function toCategoryUpdate(state: CategoryFormState): CategoryUpdate {
-  // Omit empty description — CategoryResponse does not round-trip it.
-  const update: CategoryUpdate = {
+  return {
     name: state.name.trim(),
     category_type: state.category_type,
     cashflow_bucket: state.cashflow_bucket || null,
@@ -64,8 +61,9 @@ export function toCategoryUpdate(state: CategoryFormState): CategoryUpdate {
     color: state.color.trim() || null,
     is_active: state.is_active,
   };
-  if (state.description.trim() !== "") {
-    update.description = state.description;
-  }
-  return update;
+}
+
+/** True when any advanced field (cashflow bucket, color, icon) holds a value. */
+export function hasAdvancedCategoryValues(state: CategoryFormState): boolean {
+  return state.cashflow_bucket !== "" || state.color.trim() !== "" || state.icon.trim() !== "";
 }

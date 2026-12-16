@@ -1,4 +1,6 @@
-.DS_Store/
+# Ignore original utilities that have been moved into the skill
+utils/
+examples/.DS_Store/
 
 poetry.lock
 
@@ -71,7 +73,7 @@ docs/coverage-codecov-sync.xml
 duckdb:*
 *.duckdb
 
-# Local/marketplace agent skill installs under .agents/skills/ (e.g. supabase).
+# Local/marketplace agent skill installs under .agents/skills/.
 # Committed project skill symlinks → .cursor/skills/ are force-included below.
 .agents/skills/*
 !.agents/skills/create-issue

@@ -9,7 +9,7 @@
 #
 # Env (optional):
 #   E2E_API_BASE, E2E_USER_EMAIL, E2E_USER_PASSWORD, E2E_USER_USERNAME
-#   E2E_SEED_OUT, E2E_SKIP_REGISTER=1 (pre-provisioned Supabase user)
+#   E2E_SEED_OUT, E2E_SKIP_REGISTER=1 (pre-provisioned local user)
 
 set -euo pipefail
 
