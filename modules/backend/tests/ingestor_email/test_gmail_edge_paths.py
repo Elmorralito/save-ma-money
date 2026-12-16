@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from google.auth.exceptions import TransportError
-from hatchet_sdk import EmptyModel, NonRetryableException
+from hatchet_sdk import NonRetryableError
 
 from papita_ingestor_core.errors import IngestorConnectionError
 from papita_ingestor_email import gmail_credentials, gmail_probe, orchestrator
@@ -268,5 +268,5 @@ class TestCronTaskGuards:
             list_connections=lambda: [],
         )
 
-        with pytest.raises(NonRetryableException, match="not registered"):
-            registered[0](EmptyModel(), MagicMock())
+        with pytest.raises(NonRetryableError, match="not registered"):
+            registered[0](None, MagicMock())
