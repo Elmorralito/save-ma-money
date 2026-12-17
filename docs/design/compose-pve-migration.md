@@ -24,9 +24,9 @@ Placeholders, matching the framework plan: `CT-SMM` is the app guest; `CT-PG` (s
 | Images | `ghcr.io/<owner>/save-ma-money-backend` (UID `10001`; roles: uvicorn `papita_txnsapi.main:app`, `alembic -c /app/alembic.ini upgrade head`, `python -m backend.domains.ingestion.cli --orchestrator --skip-env-file`) and `ghcr.io/<owner>/save-ma-money-web` (`nginx-unprivileged`, UID `101`, `:8080`). Published by `docker-release.yml` on tags after a Trivy scan and an image smoke. |
 | Continuous delivery | **None.** No workflow deploys anything; tags only publish images. |
 | Local stack | Root `compose.yaml` (B0): `postgres-db` (Postgres 15), `redis`, `migrate`, `api` (with `extra_hosts`), `web`, and profiles for the legacy `ingestor`, the Hatchet stack (`hatchet-postgres`, `hatchet-lite-dev:latest`, `hatchet-token`, `ingestor-orchestrator` with its healthcheck disabled) and `ai-agent`. |
-| K8s | A Helm chart in `deploy/helm/save-ma-money` (backend, web, migrate Job, orchestrator ingestor worker, NetworkPolicy) with `values.lab.yaml` and `deploy/scripts/deploy-dev.sh`. **Whether it runs in the lab today, and where its database lives, is unconfirmed** (open question Q1). |
+| K8s | A Helm chart in `deploy/helm/save-ma-money` (backend, web, migrate Job, orchestrator ingestor worker, NetworkPolicy) with `values.lab.yaml` and `deploy/scripts/deploy-dev.sh`. It runs in the lab K8s today (owner, 2026-12-16; the hub defines its namespace and Helm deploy identity). **Where its database lives is unconfirmed** (open question Q1). |
 | Egress | The chart's NetworkPolicy comment says "no public or cloud egress", but Google sign-in and Gmail polling need outbound HTTPS. |
-| Framework | **Not a papita-framework consumer**: no `.papita/`, no `papita-platform` dependency (open question Q2). |
+| Framework | **Not a papita-framework consumer**: no `.papita/`, no `papita-platform` dependency. It will consume only the pinned CLI (Q2). |
 | Hatchet | `hatchet-sdk >=2.0.3,<3`, so the engine must be v0.80 or newer (framework preflight 17.2). |
 | Agent docs | `.cursor/rules/gen-custom/project_structure.mdc` still describes `modules/api/` and the `save-ma-money-api` image; the code is in `modules/backend` and the image is `save-ma-money-backend`. |
 
@@ -46,8 +46,9 @@ A standalone deploy file, `deploy/compose/compose.deploy.yaml`, plus a `prod` ov
 | `migrate` | `profiles: ["migrate"]`; the guest reconcile runs it with `docker compose run --rm migrate` before `up --wait` |
 
 Not carried into the deploy file: `postgres-db`, `hatchet-postgres`, `hatchet-lite`,
-`hatchet-token`, the legacy polling `ingestor` and the `ai-agent` sidecar. If the Qwen finance
-model is wanted, point `QWEN_FINANCE_BASE_URL` at `barely-ai-agent` on the LAN.
+`hatchet-token`, the legacy polling `ingestor` and the `ai-agent` sidecar. The Qwen finance model
+is wired in P2: `QWEN_FINANCE_BASE_URL` points at `barely-ai-agent` (`:8080`) on the LAN, and
+`QWEN_FINANCE_MODEL` (default `qwen-finance-lora`) must match the model name that server reports.
 
 Every service follows `papita compose check`: numeric non-root `user`, `read_only`,
 `cap_drop: [ALL]`, `no-new-privileges`, memory limits, a healthcheck, and an image pinned by digest
@@ -82,17 +83,24 @@ Postgres on the NAS or inside the disposable app guest. Existing data moves with
 |------|----------|-----------|
 | `backend.env` | `DATABASE_URL`, `JWT_SECRET_KEY` | `migrate`, `api`, `ingestor-orchestrator` |
 | `google.env` | `GOOGLE_OAUTH_*`, `GMAIL_TOKEN_ENCRYPTION_KEY` | `api`, `ingestor-orchestrator` |
-| `ingestor-gmail.env` | `GMAIL_CLIENT_*`, `GMAIL_REFRESH_TOKEN` (only if Q3 confirms the shared-credential path is used) | `ingestor-orchestrator` |
 | `hatchet.env` | `HATCHET_CLIENT_TOKEN` | `ingestor-orchestrator` |
 
 If `migrate` turns out to need only `DATABASE_URL`, give it its own file instead of `backend.env`.
+
+No shared Gmail refresh token is needed. The Hatchet worker (`--orchestrator`) skips the
+shared-credential preflight; its hourly cron enqueues only connections that store an encrypted
+refresh token (`papita_ingestor_email/orchestrator.py`), and each run decrypts that per-user token
+and pairs it with `GOOGLE_OAUTH_CLIENT_ID`/`SECRET` (`gmail_credentials.py`). The token cipher is
+derived from `JWT_SECRET_KEY` and `GMAIL_TOKEN_ENCRYPTION_KEY`, so `ingestor-orchestrator` needs
+both `backend.env` and `google.env`. `GMAIL_REFRESH_TOKEN` is only read by the legacy polling
+`ingestor`, which is not carried over.
 
 ### 2.5 Guest firewall
 
 - Ingress: TCP `8080` from the `edge-gw` addresses only; TCP `22` from `CT-RUNNER` (ForceCommand
   reconcile key); metrics from `CT-MON`.
-- Egress: TCP `5432` to `CT-PG`, TCP `443` to `CT-HATCHET`, optional TCP `8080` to
-  `barely-ai-agent`, and **TCP `443` to the internet** for Google sign-in and the Gmail API; other
+- Egress: TCP `5432` to `CT-PG`, TCP `443` to `CT-HATCHET`, TCP `8080` to
+  `barely-ai-agent` (Qwen finance model), and **TCP `443` to the internet** for Google sign-in and the Gmail API; other
   private and tailnet ranges blocked.
 
 ### 2.6 Night schedule
@@ -109,8 +117,8 @@ lookback catches up at 07:00.
    reconcile script, reusable compose workflows); P1 hub work (`CT-SMM` provisioned, `edge-gw` in
    front of K8s, Hatchet on `CT-HATCHET` with TLS and re-issued tokens, SSM paths,
    `papita-ssm-sync`).
-2. Read-only discovery (framework step 19): where the app runs today and where its data is (Q1),
-   and the `SMA_PROD` token.
+2. Read-only discovery (framework step 19): where its data lives in K8s today (Q1), and the
+   `SMA_PROD` token.
 
 ### 3.2 PR breakdown
 
@@ -131,11 +139,11 @@ the contract later if a second guest is provisioned.
 ### 3.3 P2 cutover
 
 1. Merge PRs 2 and 3.
-2. Create the role and database on `CT-PG` (approved). If data exists elsewhere, stop the writers,
-   `pg_dump`, `pg_restore`, and compare row counts.
+2. Create the role and database on `CT-PG` (approved). Stop the K8s writers, `pg_dump` from
+   wherever discovery found the data (Q1), `pg_restore`, and compare row counts.
 3. First deploy to `CT-SMM` through `deploy.yml` (environment approval).
 4. Verify: `/api/v1/health/live`; password and Google sign-in; Gmail connect; one Hatchet ingest run;
-   SSE chat streaming; requests through both the LAN and the tailnet hostnames pass
+   SSE chat streaming; one Qwen finance call through `barely-ai-agent`; requests through both the LAN and the tailnet hostnames pass
    `ALLOWED_HOSTS` and CORS.
 5. Flip the `edge-gw` route to `CT-SMM` and, **in the same window, scale any K8s save-ma-money
    workers to 0**, so Gmail is never polled by two workers.
@@ -156,14 +164,12 @@ read-only until the soak ends.
 
 ## 5. Open questions
 
-- **Q1.** Does save-ma-money run in the lab K8s today, and where does its data live? If nothing
-  runs, P2 is a first deploy rather than a migration, and step 5 of the cutover only flips a route.
-- **Q2.** Framework adoption depth: run only the pinned `papita` CLI for `compose check|render` in
-  CI (recommended; no `.papita/project.toml`, no agent sync), or adopt the framework more fully
-  first.
-- **Q3.** Since #295 per-user Gmail tokens are stored encrypted in the database, but
-  `papita_ingestor_email/runtime.py` still reads `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and
-  `GMAIL_REFRESH_TOKEN` (or `GMAIL_TOKEN_FILE`). Which path does the Hatchet ingest cron use in
-  prod? That decides whether `ingestor-gmail.env` exists.
-- **Q4.** Is the Qwen finance model wanted in the lab deployment (`QWEN_FINANCE_BASE_URL` to
-  `barely-ai-agent`)?
+- **Q1 (partly resolved).** It runs in the lab K8s today (owner, 2026-12-16), so P2 is a migration.
+  Still open: where its database lives. Inspecting the namespace needs a working `kubectl` login
+  (the local credentials were rejected on 2026-12-16).
+- **Q2 (resolved).** Run only the pinned `papita` CLI for `compose check|render` in CI; no
+  `.papita/project.toml` and no agent sync.
+- **Q3 (resolved).** The Hatchet ingest cron uses per-user tokens from the database, so there is no
+  shared Gmail secret file (section 2.4).
+- **Q4 (resolved).** The Qwen finance model is wired in P2 (`QWEN_FINANCE_BASE_URL` to
+  `barely-ai-agent`, section 2.1).
