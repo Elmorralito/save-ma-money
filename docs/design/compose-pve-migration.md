@@ -34,7 +34,7 @@ Placeholders, matching the framework plan: `CT-SMM` is the app guest; `CT-PG` (s
 
 ### 2.1 App guest (`CT-SMM`, `local-lvm`, 2 vCPU, 2 GiB, power class `daytime`)
 
-A standalone deploy file, `deploy/compose/compose.deploy.yaml`, plus env overlays. Root
+A standalone deploy file, `deploy/compose/compose.deploy.yaml`, plus a `prod` overlay. Root
 `compose.yaml` stays the local developer stack, unchanged.
 
 | Service | Notes |
@@ -51,8 +51,8 @@ model is wanted, point `QWEN_FINANCE_BASE_URL` at `barely-ai-agent` on the LAN.
 
 Every service follows `papita compose check`: numeric non-root `user`, `read_only`,
 `cap_drop: [ALL]`, `no-new-privileges`, memory limits, a healthcheck, and an image pinned by digest
-in `deploy/compose/images.<env>.yaml`. Today's chart limits add up to a little over 1 GiB, inside
-the 2 GiB guest.
+in `deploy/compose/images.prod.yaml`. The enabled services' chart limits add up to about 1 GiB
+(backend 512 MiB, orchestrator worker 384 MiB, web 128 MiB) plus Redis, inside the 2 GiB guest.
 
 ### 2.2 Database
 
@@ -76,15 +76,16 @@ Postgres on the NAS or inside the disposable app guest. Existing data moves with
 ### 2.4 Per-service secrets
 
 `papita-ssm-sync` renders `0400` files under `/run/papita-secrets/` from
-`/papita/lab/save-ma-money/<env>/*`:
+`/papita/lab/save-ma-money/prod/*`:
 
 | File | Contents | Mounted by |
 |------|----------|-----------|
 | `backend.env` | `DATABASE_URL`, `JWT_SECRET_KEY` | `migrate`, `api`, `ingestor-orchestrator` |
-| `google.env` | `GOOGLE_OAUTH_*`, the Gmail OAuth client settings in use, `GMAIL_TOKEN_ENCRYPTION_KEY` | `api`, `ingestor-orchestrator` |
+| `google.env` | `GOOGLE_OAUTH_*`, `GMAIL_TOKEN_ENCRYPTION_KEY` | `api`, `ingestor-orchestrator` |
+| `ingestor-gmail.env` | `GMAIL_CLIENT_*`, `GMAIL_REFRESH_TOKEN` (only if Q3 confirms the shared-credential path is used) | `ingestor-orchestrator` |
 | `hatchet.env` | `HATCHET_CLIENT_TOKEN` | `ingestor-orchestrator` |
 
-`migrate` needs only `DATABASE_URL`; split it out if the contract allows per-key files.
+If `migrate` turns out to need only `DATABASE_URL`, give it its own file instead of `backend.env`.
 
 ### 2.5 Guest firewall
 
@@ -118,12 +119,14 @@ Each PR follows `github_issue_conventions.mdc`, gets its own approval and pairs 
 | # | PR | Contents | Checks |
 |---|----|----------|--------|
 | 1 | Plan (this document) | This file, the design README link, the `.strata` backlog item | docs only |
-| 2 | Compose contract | `.papita/compose.yaml`; `deploy/compose/compose.deploy.yaml`, `compose.{staging,production}.yaml`, `images.{staging,production}.yaml`; a SHA-pinned `compose-check` job (installs a pinned `papita-platform` CLI); fix `project_structure.mdc` | `papita compose check` per env, pre-commit |
+| 2 | Compose contract | `.papita/compose.yaml`; `deploy/compose/compose.deploy.yaml`, `compose.prod.yaml`, `images.prod.yaml`; a SHA-pinned `compose-check` job (installs a pinned `papita-platform` CLI); fix `project_structure.mdc` | `papita compose check --env prod`, pre-commit |
 | 3 | Delivery workflow | `.github/workflows/deploy.yml` after `docker-release.yml`: resolve digests, `reusable-gitops-promote`, `reusable-compose-sync`, `reusable-http-smoke` on `/api/v1/health/live` and `/` | actionlint, one deploy |
 | 4 | Retire Helm (P5) | Remove `deploy/helm/save-ma-money/` and `deploy/scripts/deploy-dev.sh` if unused | full CI |
 
-Environment names follow `environments/` (`staging`, `production`); the contract maps them to the
-hub's `preprod` and `prod` if the hub needs those names.
+There is one deploy environment, `prod` (the repo's `environments/production`), because the plan
+has one guest and no preprod guest for this app. Releases therefore go straight to prod behind the
+environment approval, and scenario S1 runs as a prod-only release. A `staging` env can be added to
+the contract later if a second guest is provisioned.
 
 ### 3.3 P2 cutover
 
@@ -147,7 +150,7 @@ read-only until the soak ends.
 |------|-----------|
 | Gmail polled twice during the flip | Scale K8s workers to 0 in the same window |
 | `ALLOWED_HOSTS` or OAuth redirect mismatch locks users out | Test every hostname in step 4 before the flip |
-| A guest or node restart is a full outage (single guest) | Acceptable for a private app; HA restarts the guest from shared storage (S6) |
+| A guest or node restart is a full outage (single guest on `local-lvm`) | Acceptable for a private app; the guest returns with its node, or a replacement is deployed from the release bundle (S6) |
 | Night sleep queues failing cron runs on the shared engine | Cron limited to awake hours (2.6) |
 | Real identifiers leak into the new files | Placeholders only; gitleaks and `papita doctor secrets` in CI |
 
@@ -158,8 +161,9 @@ read-only until the soak ends.
 - **Q2.** Framework adoption depth: run only the pinned `papita` CLI for `compose check|render` in
   CI (recommended; no `.papita/project.toml`, no agent sync), or adopt the framework more fully
   first.
-- **Q3.** Since #295 the per-user Gmail tokens are stored encrypted in the database. Does the
-  orchestrator still need a shared Gmail refresh token, or only the OAuth client settings and the
-  encryption key?
+- **Q3.** Since #295 per-user Gmail tokens are stored encrypted in the database, but
+  `papita_ingestor_email/runtime.py` still reads `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and
+  `GMAIL_REFRESH_TOKEN` (or `GMAIL_TOKEN_FILE`). Which path does the Hatchet ingest cron use in
+  prod? That decides whether `ingestor-gmail.env` exists.
 - **Q4.** Is the Qwen finance model wanted in the lab deployment (`QWEN_FINANCE_BASE_URL` to
   `barely-ai-agent`)?
