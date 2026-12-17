@@ -38,6 +38,7 @@ Issue tracker and merged PR notes: [CHANGELOG.md](../../CHANGELOG.md). Monorepo 
 | [`modules/model/README.md`](../../modules/model/README.md)                           | v3 schema, services, handlers, migrations, testing          |
 | [`modules/api/README.md`](../../modules/api/README.md)                               | REST contract, security/ops notes, PPT-044 client migration |
 | [`docs/issues/`](../issues/README.md)                                                | Issue-linked requirement briefs                             |
+| [`compose-pve-migration.md`](compose-pve-migration.md)                               | Proposed move from K8s to Compose on a Proxmox guest        |
 | [`docs/postgres_papita_transactions_v4.png`](../postgres_papita_transactions_v4.png) | ER diagram — v3 core + balance materialized views           |
 | [`.agents/AGENTS.md`](../../.agents/AGENTS.md)                                       | Agent and contributor operational guide                     |
 
