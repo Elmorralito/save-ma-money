@@ -267,3 +267,65 @@ def test_gmail_oauth_callback_rejects_token_without_gmail_scope(
     assert response.headers["location"] == "/settings?tab=integrations&gmail=scope_missing"
     mock_conns.set_gmail_credentials.assert_not_called()
     assert any("oauth2.googleapis.com/revoke" in url for url in requested_urls)
+
+
+def test_gmail_oauth_prefers_allowlisted_spa_origin_over_proxy_host(
+    ingestion_client: tuple[TestClient, Any, Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When proxied (e.g. Vite :5173 -> :8000), Gmail OAuth callback and redirect stay on the SPA origin."""
+    test_client, owner, _mock_conns, _mock_runs = ingestion_client
+    oauth_txns._TXNS.clear()  # noqa: SLF001
+
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-key-for-gmail-tests-012345")
+    monkeypatch.setenv("ALLOWED_ORIGINS", '["http://localhost:5173","http://testserver"]')
+    get_settings.cache_clear()
+
+    from papita_txnsapi.dependencies.services import get_users_service
+
+    mock_users = type("U", (), {"get_owner": staticmethod(lambda uid: owner if uid == owner.id else None)})()
+    test_client.app.dependency_overrides[get_users_service] = lambda: mock_users  # type: ignore[union-attr]
+
+    start = test_client.get(
+        "/api/v1/ingestion/gmail/oauth/start",
+        headers={"Referer": "http://localhost:5173/settings?tab=integrations"},
+        follow_redirects=False,
+    )
+    assert start.status_code == 302
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(start.headers["location"]).query)
+    assert qs["redirect_uri"] == ["http://localhost:5173/api/v1/ingestion/gmail/oauth/callback"]
+
+    class _FakeHttpResp:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+        def __enter__(self) -> _FakeHttpResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    def fake_urlopen(req: Any, timeout: float = 15) -> _FakeHttpResp:
+        del timeout
+        if "oauth2.googleapis.com/token" in req.full_url:
+            return _FakeHttpResp(
+                {
+                    "access_token": "at-1",
+                    "refresh_token": "rt-fixture-val",
+                    "scope": "openid email https://www.googleapis.com/auth/gmail.modify",
+                }
+            )
+        return _FakeHttpResp({"email": "gmail.user@gmail.com"})
+
+    monkeypatch.setattr(ingestion_router.urllib.request, "urlopen", fake_urlopen)
+    ok = test_client.get(
+        f"/api/v1/ingestion/gmail/oauth/callback?code=c1&state={qs['state'][0]}",
+        follow_redirects=False,
+    )
+    assert ok.status_code == 302
+    assert ok.headers["location"] == "http://localhost:5173/settings?tab=integrations&gmail=connected"
