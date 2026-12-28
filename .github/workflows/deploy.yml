@@ -211,4 +211,4 @@ jobs:
     permissions: {}
     with:
       urls: ${{ vars.PROD_SMOKE_URLS }}
-      runs-on: '["ubuntu-24.04"]'
+      runs-on: '["self-hosted"]'
