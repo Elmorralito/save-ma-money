@@ -1,0 +1,123 @@
+# Hardened defaults for the Compose-on-Proxmox guest (CT 263, smm).
+# Local `compose.yaml` stays for development.
+# Postgres stays on CT-PG. Connection strings and tokens arrive in per-service secret files
+# rendered by `papita-ssm-sync` from /papita/lab/save-ma-money/prod/*.
+services:
+  redis:
+    user: "999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    restart: unless-stopped
+    tmpfs: [/tmp, /data]
+    command: [redis-server, --save, "", --appendonly, "no"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    profiles: [migrate]
+    working_dir: /app
+    command: [alembic, -c, /app/alembic.ini, upgrade, head]
+    user: "10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    tmpfs: [/tmp]
+    env_file:
+      - /run/papita-secrets/app.env
+
+  api:
+    command:
+      [uvicorn, papita_txnsapi.main:app, --host, 0.0.0.0, --port, "8000", --proxy-headers]
+    user: "10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    restart: unless-stopped
+    tmpfs: [/tmp]
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    env_file:
+      - /run/papita-secrets/app.env
+    environment:
+      PAPITA_ENV: production
+      DEBUG: "false"
+      DOCS_ENABLED: "false"
+      AUTH_PROVIDER: local
+      AUTH_COOKIE_SECURE: "true"
+      REDIS_URL: redis://redis:6379/0
+      REDIS_ENABLED: "true"
+      HATCHET_CLIENT_TLS_STRATEGY: tls
+
+  ingestor-orchestrator:
+    command:
+      [python, -m, backend.domains.ingestion.cli, --orchestrator, --skip-env-file]
+    user: "10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    restart: unless-stopped
+    stop_grace_period: 30s
+    tmpfs: [/tmp]
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    env_file:
+      - /run/papita-secrets/app.env
+      - /run/papita-secrets/hatchet.env
+      - /run/papita-secrets/gmail.env
+    environment:
+      PAPITA_ENV: production
+      HATCHET_CLIENT_TLS_STRATEGY: tls
+      HATCHET_CLIENT_WORKER_HEALTHCHECK_ENABLED: "true"
+      PAPITA_INGESTOR_ORCHESTRATOR_CRON: "0 * * * *"
+      PAPITA_INGESTOR_ORCHESTRATOR_WORKER_SLOTS: "1"
+      PAPITA_INGESTOR_LOOKBACK_HOURS: "24"
+      PAPITA_INGESTOR_DRY_RUN: "false"
+
+  web:
+    user: "101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    restart: unless-stopped
+    tmpfs: [/tmp, /var/cache/nginx, /var/run]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:8080/]
+      interval: 10s
+      timeout: 5s
+      retries: 5

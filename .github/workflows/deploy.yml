@@ -1,0 +1,214 @@
+# Compose-on-Proxmox deploy for save-ma-money (CT 263, smm).
+# Mirrors Piggies-VetPharma-Track/.github/workflows/deploy.yml (SHA-pinned).
+# Manual workflow_dispatch until P2 live cutover is approved.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to deploy (vX.Y.Z)
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve digests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: read
+    outputs:
+      pins: ${{ steps.resolve.outputs.pins }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Resolve the digest of every app image
+        id: resolve
+        env:
+          TAG: ${{ inputs.tag }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag must be vX.Y.Z"
+            exit 1
+          fi
+          version="${TAG#v}"
+          owner="${OWNER,,}"
+          images=(
+            "services.api.image=save-ma-money-backend"
+            "services.migrate.image=save-ma-money-backend"
+            "services.ingestor-orchestrator.image=save-ma-money-backend"
+            "services.web.image=save-ma-money-web"
+          )
+          pins=""
+          for entry in "${images[@]}"; do
+            path="${entry%%=*}"
+            name="${entry#*=}"
+            ref="ghcr.io/${owner}/${name}:$version"
+            digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::No digest for $ref"
+              exit 1
+            fi
+            pins+="$path=${ref}@${digest}"$'\n'
+          done
+          delimiter="pins_$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+          printf 'pins<<%s\n%s%s\n' "$delimiter" "$pins" "$delimiter" >> "$GITHUB_OUTPUT"
+
+  pin:
+    name: Pin release/prod
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: prod
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.move.outputs.revision }}
+    steps:
+      - name: Mint GitHub App token
+        id: app
+        if: ${{ vars.GITOPS_APP_ID != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v2.2.2 # zizmor: ignore[github-app]
+        with:
+          app-id: ${{ vars.GITOPS_APP_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+          persist-credentials: true # zizmor: ignore[artipacked] pin job pushes release/prod
+
+      - name: Pin Compose image scalars
+        env:
+          TAG: ${{ inputs.tag }}
+          PINS: ${{ needs.resolve.outputs.pins }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag must be vX.Y.Z"
+            exit 1
+          fi
+          tagged="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          if [ "$(git rev-parse HEAD)" != "$tagged" ]; then
+            echo "::error::HEAD is not the commit of tag $TAG."
+            exit 1
+          fi
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          if ! git merge-base --is-ancestor "$tagged" refs/remotes/origin/main; then
+            echo "::error::$TAG is not reachable from main."
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          pins = {}
+          for raw in os.environ["PINS"].splitlines():
+              line = raw.strip()
+              if not line:
+                  continue
+              path, _, image = line.partition("=")
+              if not path.endswith(".image") or not image:
+                  raise SystemExit(f"invalid pin line: {line}")
+              service = path.split(".")[1]
+              if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", service):
+                  raise SystemExit(f"invalid service in pin: {path}")
+              if not re.fullmatch(
+                  r"ghcr\.io/[a-z0-9._/-]+:[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?@sha256:[0-9a-f]{64}",
+                  image,
+              ):
+                  raise SystemExit(f"invalid image pin: {image}")
+              pins[service] = image
+
+          path = Path("deploy/compose/images.prod.yaml")
+          text = path.read_text(encoding="utf-8")
+          lines = text.splitlines()
+          current = None
+          seen = set()
+          out = []
+          for line in lines:
+              service_match = re.fullmatch(r"  ([a-z][a-z0-9-]{0,39}):", line)
+              if service_match:
+                  current = service_match.group(1)
+                  out.append(line)
+                  continue
+              if current in pins and re.fullmatch(r"    image: \S+", line):
+                  out.append(f"    image: {pins[current]}")
+                  seen.add(current)
+                  continue
+              out.append(line)
+          missing = sorted(set(pins) - seen)
+          if missing:
+              raise SystemExit(f"pins file missing image lines for: {', '.join(missing)}")
+          path.write_text("\n".join(out) + "\n", encoding="utf-8")
+          PY
+          if git diff --quiet -- deploy/compose/images.prod.yaml; then
+            echo "Pins already match $TAG."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- deploy/compose/images.prod.yaml
+            git commit --quiet -m "chore(gitops): pin prod to $TAG"
+          fi
+
+      - name: Move release/prod
+        id: move
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse HEAD)"
+          observed=""
+          if remote="$(git ls-remote --exit-code --heads origin refs/heads/release/prod)"; then
+            observed="${remote%%[[:space:]]*}"
+          else
+            rc=$?
+            [ "$rc" -eq 2 ] || exit "$rc"
+          fi
+          if [ "$observed" = "$revision" ]; then
+            echo "release/prod already points at $revision."
+          else
+            git push --force-with-lease="refs/heads/release/prod:$observed" origin "HEAD:refs/heads/release/prod"
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+  sync:
+    name: sync
+    needs: pin
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-compose-sync.yml@c8682652107b5ce3b91928660711da76c51a52f08f26a94ef2011f26cf21171f # v0.4.0 # zizmor: ignore[unpinned-uses]
+    permissions:
+      contents: read
+    with:
+      environment: prod
+      app: save-ma-money
+      env-name: prod
+      expected-revision: ${{ needs.pin.outputs.revision }}
+      ref: release/prod
+      runs-on: '["self-hosted"]'
+    secrets:
+      COMPOSE_SSH_KEY: ${{ secrets.COMPOSE_SSH_KEY }}
+      COMPOSE_KNOWN_HOSTS: ${{ secrets.COMPOSE_KNOWN_HOSTS }}
+      COMPOSE_GUEST_HOST: ${{ secrets.COMPOSE_GUEST_HOST }}
+
+  smoke:
+    name: smoke
+    needs: sync
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@c8682652107b5ce3b91928660711da76c51a52f08f26a94ef2011f26cf21171f # v0.4.0 # zizmor: ignore[unpinned-uses]
+    permissions: {}
+    with:
+      urls: ${{ vars.PROD_SMOKE_URLS }}
+      runs-on: '["ubuntu-24.04"]'

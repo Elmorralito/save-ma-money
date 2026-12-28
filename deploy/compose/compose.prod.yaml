@@ -1,0 +1,14 @@
+# Prod overlay for CT-SMM (CT 263, 172.16.20.63).
+# Only the ingress service declared in .papita/compose.yaml publishes a port.
+services:
+  api:
+    ports:
+      - "172.16.20.63:8000:8000"
+    environment:
+      ALLOWED_HOSTS: '["api","api:8000","127.0.0.1","172.16.20.63","smm.oldtimers.lab"]'
+      ALLOWED_ORIGINS: '["https://smm.oldtimers.lab"]'
+      HATCHET_CLIENT_HOST_PORT: hatchet-grpc.agroinversionesrbsas.com:443
+
+  ingestor-orchestrator:
+    environment:
+      HATCHET_CLIENT_HOST_PORT: hatchet-grpc.agroinversionesrbsas.com:443

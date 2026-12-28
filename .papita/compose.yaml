@@ -1,0 +1,40 @@
+# Compose-on-Proxmox delivery contract for save-ma-money (P2).
+# Consumes pinned `papita` CLI only (no .papita/project.toml or agent sync).
+# Matches hub registry entry `save-ma-money-prod` (CT 263, smm, 172.16.20.63).
+client_id: save-ma-money
+target: compose-pve
+project: save-ma-money
+registry_prefix: ghcr.io/elmorralito/
+files:
+  - deploy/compose/compose.deploy.yaml
+wait_timeout: 180s
+migrate:
+  service: migrate
+images:
+  api:
+    repository: ghcr.io/elmorralito/save-ma-money-backend
+  migrate:
+    repository: ghcr.io/elmorralito/save-ma-money-backend
+  ingestor-orchestrator:
+    repository: ghcr.io/elmorralito/save-ma-money-backend
+  web:
+    repository: ghcr.io/elmorralito/save-ma-money-web
+ingress:
+  - service: api
+    port: 8000
+    host: smm.oldtimers.lab
+    exposure: tailnet
+secrets:
+  - name: app
+    file: /run/papita-secrets/app.env
+  - name: hatchet
+    file: /run/papita-secrets/hatchet.env
+  - name: gmail
+    file: /run/papita-secrets/gmail.env
+envs:
+  prod:
+    overlay: deploy/compose/compose.prod.yaml
+    pins: deploy/compose/images.prod.yaml
+    power: daytime
+    guests:
+      - name: CT-SMM
