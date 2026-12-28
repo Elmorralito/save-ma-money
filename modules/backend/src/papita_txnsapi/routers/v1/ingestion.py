@@ -57,6 +57,7 @@ from papita_txnsapi.dependencies.services import (
     get_portfolio_import_service,
     get_users_service,
 )
+from papita_txnsapi.routers.v1.auth import _browser_redirect_url, _origin_from_url, _spa_origin
 from papita_txnsapi.schemas.common import PaginatedResponse
 from papita_txnsapi.schemas.converters import enum_to_api_slug
 from papita_txnsapi.schemas.ingestion import (
@@ -89,10 +90,7 @@ from papita_txnsmodel.services.users import UsersService
 logger = logging.getLogger(__name__)
 
 _GMAIL_OAUTH_COOKIE_PATH = "/api/v1/ingestion/gmail"
-_GMAIL_OAUTH_CV_COOKIE = "papita_gmail_cv"
 _GMAIL_OAUTH_STATE_COOKIE = "papita_gmail_state"
-_GMAIL_OAUTH_OWNER_COOKIE = "papita_gmail_owner"
-_GMAIL_OAUTH_REDIRECT_COOKIE = "papita_gmail_rt"
 _GMAIL_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GMAIL_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _GMAIL_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
@@ -437,48 +435,18 @@ def _granted_gmail_scope(token_payload: dict[str, object]) -> bool:
 
 
 def _clear_gmail_oauth_cookies(response: RedirectResponse) -> None:
-    for key in (
-        _GMAIL_OAUTH_CV_COOKIE,
-        _GMAIL_OAUTH_STATE_COOKIE,
-        _GMAIL_OAUTH_OWNER_COOKIE,
-        _GMAIL_OAUTH_REDIRECT_COOKIE,
-    ):
-        response.delete_cookie(key=key, path=_GMAIL_OAUTH_COOKIE_PATH)
+    response.delete_cookie(key=_GMAIL_OAUTH_STATE_COOKIE, path=_GMAIL_OAUTH_COOKIE_PATH)
 
 
-def _seal_gmail_oauth_txn(
-    settings: Settings,
-    *,
-    owner_id: str,
-    state: str,
-    code_verifier: str,
-    callback_uri: str,
-) -> str:
-    """Cryptographically seal Gmail OAuth context to prevent owner_id cookie tampering (IDOR)."""
-    payload = json.dumps(
-        {
-            "owner_id": owner_id,
-            "state": state,
-            "code_verifier": code_verifier,
-            "callback_uri": callback_uri,
-        },
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return _fernet_for_settings(settings).encrypt(payload).decode("ascii")
-
-
-def _unseal_gmail_oauth_txn(settings: Settings, token: str | None) -> dict[str, str] | None:
-    """Verify and decrypt the sealed Gmail OAuth transaction cookie (10-minute TTL)."""
-    if not token:
-        return None
-    try:
-        raw = _fernet_for_settings(settings).decrypt(token.encode("ascii"), ttl=600)
-        data = json.loads(raw.decode("utf-8"))
-        if not isinstance(data, dict):
-            return None
-        return {k: str(v) for k, v in data.items() if isinstance(v, str)}
-    except (InvalidToken, ValueError, json.JSONDecodeError):
-        return None
+def _gmail_callback_uri(settings: Settings, request: Request) -> str:
+    """Resolve the Gmail OAuth callback URI, preferring an allowlisted browser origin."""
+    allowed = {str(origin).strip().rstrip("/") for origin in settings.ALLOWED_ORIGINS if str(origin).strip()}
+    for raw in (request.headers.get("origin"), request.headers.get("referer")):
+        origin = _origin_from_url((raw or "").strip())
+        if origin is not None and origin in allowed:
+            return f"{origin}/api/v1/ingestion/gmail/oauth/callback"
+    base = _spa_origin(settings, request) or str(request.base_url).rstrip("/")
+    return f"{base}/api/v1/ingestion/gmail/oauth/callback"
 
 
 def _parse_amount_number(raw: str) -> float | None:
@@ -518,8 +486,7 @@ def start_gmail_oauth(
             detail="Google OAuth client credentials are not configured on the API server.",
         )
 
-    base = str(request.base_url).rstrip("/")
-    callback_uri = f"{base}/api/v1/ingestion/gmail/oauth/callback"
+    callback_uri = _gmail_callback_uri(settings, request)
     code_verifier = secrets.token_urlsafe(48)
     state = secrets.token_urlsafe(24)
     digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
@@ -587,7 +554,15 @@ def gmail_oauth_callback(
         or not secrets.compare_digest(state, expected_state)
         or not owner_raw
     ):
-        failed = RedirectResponse(url=_GMAIL_REDIRECT_ERROR, status_code=status.HTTP_302_FOUND)
+        failed = RedirectResponse(
+            url=_browser_redirect_url(
+                settings,
+                request,
+                _GMAIL_REDIRECT_ERROR,
+                preferred_callback=callback_uri,
+            ),
+            status_code=status.HTTP_302_FOUND,
+        )
         _clear_gmail_oauth_cookies(failed)
         return failed
 
@@ -623,7 +598,15 @@ def gmail_oauth_callback(
             # Do not keep a token that cannot read mail; revoke so it does not linger in the Google account.
             _revoke_google_token_best_effort(refresh_token)
             logger.warning("Gmail OAuth callback missing %s for owner_id=%s", _GMAIL_MODIFY_SCOPE, owner.id)
-            scope_failed = RedirectResponse(url=_GMAIL_REDIRECT_SCOPE_MISSING, status_code=status.HTTP_302_FOUND)
+            scope_failed = RedirectResponse(
+                url=_browser_redirect_url(
+                    settings,
+                    request,
+                    _GMAIL_REDIRECT_SCOPE_MISSING,
+                    preferred_callback=callback_uri,
+                ),
+                status_code=status.HTTP_302_FOUND,
+            )
             _clear_gmail_oauth_cookies(scope_failed)
             return scope_failed
 
@@ -646,12 +629,28 @@ def gmail_oauth_callback(
             encrypted_refresh_token=encrypted,
             access_enabled=True,
         )
-        ok_resp = RedirectResponse(url="/settings?tab=integrations&gmail=connected", status_code=status.HTTP_302_FOUND)
+        ok_resp = RedirectResponse(
+            url=_browser_redirect_url(
+                settings,
+                request,
+                "/settings?tab=integrations&gmail=connected",
+                preferred_callback=callback_uri,
+            ),
+            status_code=status.HTTP_302_FOUND,
+        )
         _clear_gmail_oauth_cookies(ok_resp)
         return ok_resp
     except (urllib.error.URLError, ValueError, KeyError, json.JSONDecodeError) as exc:
         logger.warning("Per-user Gmail OAuth callback failed: %s", redact_sensitive_text(str(exc)))
-        failed = RedirectResponse(url=_GMAIL_REDIRECT_ERROR, status_code=status.HTTP_302_FOUND)
+        failed = RedirectResponse(
+            url=_browser_redirect_url(
+                settings,
+                request,
+                _GMAIL_REDIRECT_ERROR,
+                preferred_callback=callback_uri,
+            ),
+            status_code=status.HTTP_302_FOUND,
+        )
         _clear_gmail_oauth_cookies(failed)
         return failed
 

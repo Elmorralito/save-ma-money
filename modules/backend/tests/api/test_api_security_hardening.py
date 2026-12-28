@@ -13,28 +13,8 @@ from papita_txnsapi.config.settings import Settings
 from papita_txnsapi.dependencies.auth import AUTH_ACCESS_COOKIE
 from papita_txnsapi.main import create_app
 from papita_txnsapi.routers.v1.auth import _sanitize_return_to
-from papita_txnsapi.routers.v1.ingestion import _seal_gmail_oauth_txn, _unseal_gmail_oauth_txn
 from papita_txnsmodel.access.owner_period_balances.repository import _PERIOD_VIEWS, OwnerPeriodBalancesRepository
 from papita_txnsmodel.access.users.dto import UsersDTO
-
-
-def test_gmail_oauth_txn_cookie_prevents_owner_id_tampering() -> None:
-    settings = Settings(JWT_SECRET_KEY="jwt-secret-" + uuid.uuid4().hex)
-    sealed = _seal_gmail_oauth_txn(
-        settings,
-        owner_id=str(uuid.uuid4()),
-        state="state-123",
-        code_verifier="verifier-456",
-        callback_uri="http://localhost:3001/api/v1/ingestion/gmail/oauth/callback",
-    )
-    unsealed = _unseal_gmail_oauth_txn(settings, sealed)
-    assert unsealed is not None
-    assert unsealed["state"] == "state-123"
-
-    # Tampering with any byte invalidates the authenticated Fernet token
-    tampered = sealed[:-4] + ("AAAA" if not sealed.endswith("AAAA") else "BBBB")
-    assert _unseal_gmail_oauth_txn(settings, tampered) is None
-    assert _unseal_gmail_oauth_txn(settings, str(uuid.uuid4())) is None
 
 
 @pytest.mark.parametrize(

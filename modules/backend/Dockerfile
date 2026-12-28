@@ -77,4 +77,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # Default: API. Override `command:` for migrations (`alembic -c alembic.ini upgrade head`)
 # or ingestion (`python -m backend.domains.ingestion.cli --once`).
 # Never add --reload or --workers here (single-worker runtime).
-CMD ["uvicorn", "papita_txnsapi.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "papita_txnsapi.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
