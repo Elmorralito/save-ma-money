@@ -98,3 +98,66 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=local,src=/tmp/.buildx-cache
+
+  # Option C: trigger hub Ansible OS baseline preflight (read-only) on release tags.
+  trigger-compose-preflight:
+    name: Dispatch hub baseline preflight
+    needs: publish
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+    steps:
+      - name: Mint GitHub App token
+        id: app
+        if: ${{ vars.GITOPS_APP_ID != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v2.2.2
+        with:
+          app-id: ${{ vars.GITOPS_APP_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+          owner: Elmorralito
+          repositories: papita-terraform-proxmox-lab
+
+      - name: Send repository_dispatch (papita-compose-preflight)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::GITOPS_APP_ID/GITOPS_APP_PRIVATE_KEY not configured for hub dispatch; skipping preflight."
+            exit 0
+          fi
+          gh api -X POST repos/Elmorralito/papita-terraform-proxmox-lab/dispatches \
+            -f event_type=papita-compose-preflight \
+            -f "client_payload[client_id]=save-ma-money" \
+            -f "client_payload[env]=prod" \
+            -f "client_payload[app_tag]=$TAG" \
+            -f "client_payload[sha]=$SHA"
+
+  # Auto-dispatch Compose-on-PVE prod deploy once GHCR images are published.
+  trigger-compose-prod:
+    name: Trigger Compose prod deploy
+    needs: publish
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch deploy.yml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG}" ]; then
+            echo "::error::tag ref name is empty"
+            exit 1
+          fi
+          echo "Dispatching deploy.yml for ${TAG}"
+          gh workflow run deploy.yml --repo "${GITHUB_REPOSITORY}" --ref "${TAG}" -f tag="${TAG}"
+          echo "Dispatched deploy.yml at ${TAG}" >> "${GITHUB_STEP_SUMMARY}"
