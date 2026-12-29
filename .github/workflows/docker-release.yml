@@ -119,6 +119,7 @@ jobs:
           private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
           owner: Elmorralito
           repositories: papita-terraform-proxmox-lab
+          permission-contents: write
 
       - name: Send repository_dispatch (papita-compose-preflight)
         env:

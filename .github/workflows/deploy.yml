@@ -189,7 +189,7 @@ jobs:
   sync:
     name: sync
     needs: pin
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-compose-sync.yml@c8682652107b5ce3b91928660711da76c51a52f08f26a94ef2011f26cf21171f # v0.4.0 # zizmor: ignore[unpinned-uses]
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-compose-sync.yml@ab83c7de9423a660c3b9ca76625d1ee5ca34523a8fddc7fd4a92e3c3d81d349e # main (#30) # zizmor: ignore[unpinned-uses]
     permissions:
       contents: read
     with:
@@ -207,7 +207,7 @@ jobs:
   smoke:
     name: smoke
     needs: sync
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@c8682652107b5ce3b91928660711da76c51a52f08f26a94ef2011f26cf21171f # v0.4.0 # zizmor: ignore[unpinned-uses]
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@ab83c7de9423a660c3b9ca76625d1ee5ca34523a8fddc7fd4a92e3c3d81d349e # main (#30) # zizmor: ignore[unpinned-uses]
     permissions: {}
     with:
       urls: ${{ vars.PROD_SMOKE_URLS }}
