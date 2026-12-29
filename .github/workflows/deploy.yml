@@ -198,7 +198,7 @@ jobs:
       env-name: prod
       expected-revision: ${{ needs.pin.outputs.revision }}
       ref: release/prod
-      runs-on: '["self-hosted"]'
+      runs-on: '["self-hosted","compose-deploy"]'
     secrets:
       COMPOSE_SSH_KEY: ${{ secrets.COMPOSE_SSH_KEY }}
       COMPOSE_KNOWN_HOSTS: ${{ secrets.COMPOSE_KNOWN_HOSTS }}
@@ -212,4 +212,4 @@ jobs:
     with:
       urls: ${{ vars.PROD_SMOKE_URLS }}
       allow-http: true
-      runs-on: '["self-hosted"]'
+      runs-on: '["self-hosted","compose-deploy"]'
