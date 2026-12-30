@@ -32,14 +32,14 @@ const TONE_CARD: Record<Tone, string> = {
 
 const TONE_ICON_BG: Record<Tone, string> = {
   positive: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  warning: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  warning: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
   negative: "bg-rose-500/15 text-rose-700 dark:text-rose-300",
   neutral: "bg-muted text-muted-foreground",
 };
 
 const TONE_VALUE: Record<Tone, string> = {
   positive: "text-emerald-700 dark:text-emerald-300",
-  warning: "text-amber-700 dark:text-amber-300",
+  warning: "text-amber-800 dark:text-amber-300",
   negative: "text-rose-700 dark:text-rose-300",
   neutral: "text-foreground",
 };

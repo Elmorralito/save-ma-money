@@ -7,15 +7,7 @@ on:
       - main
   workflow_dispatch:
 
-# contents:write — tag + GitHub Release via GITHUB_TOKEN (main only; no dev tags)
-# actions:write — dispatch docker-release.yml after tagging
-# pull-requests:read + checks:read — GraphQL statusCheckRollup needs checks:read.
-# Do not use Checks REST check-runs (403 even with checks:write).
-permissions:
-  contents: write
-  actions: write
-  pull-requests: read
-  checks: read
+permissions: {}
 
 concurrency:
   group: semantic-release
@@ -26,6 +18,15 @@ jobs:
     name: Tag release
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # contents:write — tag + GitHub Release via GITHUB_TOKEN (main only; no dev tags)
+    # actions:write — dispatch docker-release.yml after tagging
+    # pull-requests:read + checks:read — GraphQL statusCheckRollup needs checks:read.
+    # Do not use Checks REST check-runs (403 even with checks:write).
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: read
+      checks: read
 
     steps:
       - name: Checkout main

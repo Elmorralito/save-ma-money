@@ -21,6 +21,8 @@ concurrency:
   group: web-e2e-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   playwright:
     if: >-
@@ -29,6 +31,8 @@ jobs:
       github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code

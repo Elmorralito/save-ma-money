@@ -14,6 +14,8 @@ concurrency:
   group: gitleaks-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   gitleaks:
     if: >-

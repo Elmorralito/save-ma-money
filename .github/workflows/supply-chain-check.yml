@@ -30,9 +30,13 @@ concurrency:
   group: supply-chain-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   supply-chain:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
