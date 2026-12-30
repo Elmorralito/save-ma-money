@@ -3,10 +3,10 @@ services:
   redis:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
   migrate:
-    image: ghcr.io/elmorralito/save-ma-money-backend:1.4.1@sha256:a592b86780afbef6be1d0ccffbea76c7490aa83f8b6a64c988bccc1bdb9767cd
+    image: ghcr.io/elmorralito/save-ma-money-backend:1.6.6@sha256:4bd4b59beb7bce6fab37f04cf00757e2488c00435869aadc2d4ade1a02debf53
   api:
-    image: ghcr.io/elmorralito/save-ma-money-backend:1.4.1@sha256:a592b86780afbef6be1d0ccffbea76c7490aa83f8b6a64c988bccc1bdb9767cd
+    image: ghcr.io/elmorralito/save-ma-money-backend:1.6.6@sha256:4bd4b59beb7bce6fab37f04cf00757e2488c00435869aadc2d4ade1a02debf53
   ingestor-orchestrator:
-    image: ghcr.io/elmorralito/save-ma-money-backend:1.4.1@sha256:a592b86780afbef6be1d0ccffbea76c7490aa83f8b6a64c988bccc1bdb9767cd
+    image: ghcr.io/elmorralito/save-ma-money-backend:1.6.6@sha256:4bd4b59beb7bce6fab37f04cf00757e2488c00435869aadc2d4ade1a02debf53
   web:
-    image: ghcr.io/elmorralito/save-ma-money-web:1.4.1@sha256:ac92e09685d340a0fd1a186d40f39c41c93ee72cff939177d3aaae17e33c6093
+    image: ghcr.io/elmorralito/save-ma-money-web:1.6.6@sha256:702e98dc5db3f5f43cabfc7efd155a1967691f71bf7d59ffd022733552fd021b
