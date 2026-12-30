@@ -14,6 +14,8 @@ concurrency:
   group: trivy-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   trivy-fs:
     name: Filesystem scan

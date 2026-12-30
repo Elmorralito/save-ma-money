@@ -25,12 +25,16 @@ concurrency:
   group: unittests-python-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   unittests-python:
     if: >-
       github.event_name != 'pull_request' ||
       !contains(github.event.pull_request.labels.*.name, 'skip-quality')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     services:
       postgres:
         image: postgres:15-alpine
