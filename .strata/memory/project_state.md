@@ -15,6 +15,7 @@ Google sign-in (OAuth PKCE) both mint stateless HS256 JWTs (`/api/v1/auth/*`,
 
 ### Last completed (this session)
 
+- **Supply-chain SHA/digest pinning (`chore/pin-actions-and-docker-digests`):** pinned all 11 unique GitHub Actions across 13 workflows to 40-char commit SHAs (with `# vX` comments) and pinned Docker/Compose images (`python:3.14-slim`, `node:26-bookworm-slim`, `postgres:15-alpine`, `redis:7-alpine`, `hatchet-lite-dev`) to `@sha256:` digests.
 - **Track 2 security hardening (`fix/track2-security-hardening`):**
   - Hardened AI sidecar auth (`app.py`: fail-closed HTTP 503 unless `AI_AGENT_SHARED_SECRET` ≥ 32 chars), enforced `_require_ai_owner()` on `GET`/`PUT /api/v1/ai/config`, blocked private IPs for `openai_compat` in `api_key` mode, added DNS-resolving SSRF checks (unwrapping IPv4-mapped IPv6 addresses) and `follow_redirects=False` across `ai_agent/{guardrails,transport,adapters}.py`.
   - Bound local Compose `postgres-db`, `redis`, and `hatchet-lite` ports to `127.0.0.1`, switched Postgres to `scram-sha-256`, and enabled Redis `protected-mode yes` + `--requirepass` (`REDIS_PASSWORD`).
