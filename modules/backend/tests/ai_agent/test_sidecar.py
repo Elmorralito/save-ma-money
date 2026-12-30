@@ -164,7 +164,8 @@ def test_build_adapter_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_sidecar_app_supports_both_api_and_cli_connections(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AI_AGENT_SHARED_SECRET", "top-secret-123")
+    secret = "s" * 32
+    monkeypatch.setenv("AI_AGENT_SHARED_SECRET", secret)
     api_adapter = _FakeAdapter(kind="api", provider="ollama", model="llama3.2", ready=True, reply="API reply")
     cli_adapter = _FakeAdapter(kind="cli", provider="cli:claude", model="claude", ready=True, reply="CLI reply")
     registry = AIAgentRegistry({"ollama": api_adapter, "cli:claude": cli_adapter}, default_id="ollama")
@@ -182,7 +183,7 @@ def test_sidecar_app_supports_both_api_and_cli_connections(monkeypatch: pytest.M
 
     default_ok = client.post(
         "/respond",
-        headers={"X-Papita-AI-Secret": "top-secret-123"},
+        headers={"X-Papita-AI-Secret": secret},
         json={"system_prompt": "sys", "user_prompt": "hi"},
     )
     assert default_ok.status_code == 200
@@ -191,7 +192,7 @@ def test_sidecar_app_supports_both_api_and_cli_connections(monkeypatch: pytest.M
 
     cli_ok = client.post(
         "/respond",
-        headers={"X-Papita-AI-Secret": "top-secret-123"},
+        headers={"X-Papita-AI-Secret": secret},
         json={"system_prompt": "sys", "user_prompt": "hi", "connection": "cli:claude"},
     )
     assert cli_ok.status_code == 200
@@ -200,14 +201,14 @@ def test_sidecar_app_supports_both_api_and_cli_connections(monkeypatch: pytest.M
 
     bad_conn = client.post(
         "/respond",
-        headers={"X-Papita-AI-Secret": "top-secret-123"},
+        headers={"X-Papita-AI-Secret": secret},
         json={"system_prompt": "sys", "user_prompt": "hi", "connection": "cli:unknown"},
     )
     assert bad_conn.status_code == 400
 
     stream = client.post(
         "/stream",
-        headers={"X-Papita-AI-Secret": "top-secret-123"},
+        headers={"X-Papita-AI-Secret": secret},
         json={"system_prompt": "sys", "user_prompt": "hi", "connection": "cli:claude"},
     )
     assert stream.status_code == 200
@@ -215,7 +216,9 @@ def test_sidecar_app_supports_both_api_and_cli_connections(monkeypatch: pytest.M
     assert '"done": true' in stream.text
 
 
-def test_adapters_error_and_health_paths() -> None:
+def test_adapters_error_and_health_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "t" * 32
+    monkeypatch.setenv("AI_AGENT_SHARED_SECRET", secret)
     missing_cli = CLIAdapter(cli_name="cursor", binary_path="/nonexistent/cursor")
     with patch("backend.domains.ai_agent.adapters.shutil.which", return_value=None):
         assert asyncio.run(missing_cli.health()) is False
@@ -256,6 +259,60 @@ def test_adapters_error_and_health_paths() -> None:
             asyncio.run(oai.generate(system_prompt="sys", user_prompt="hi"))
 
     failing_client = TestClient(create_sidecar_app(adapter=_FakeAdapter(fail=True)))
-    assert failing_client.post("/respond", json={"system_prompt": "s", "user_prompt": "hi"}).status_code == 502
-    err_stream = failing_client.post("/stream", json={"system_prompt": "s", "user_prompt": "hi"})
+    auth_headers = {"X-Papita-AI-Secret": secret}
+    assert (
+        failing_client.post(
+            "/respond", headers=auth_headers, json={"system_prompt": "s", "user_prompt": "hi"}
+        ).status_code
+        == 502
+    )
+    err_stream = failing_client.post("/stream", headers=auth_headers, json={"system_prompt": "s", "user_prompt": "hi"})
     assert '"error": "stream boom"' in err_stream.text
+
+
+def test_sidecar_fails_closed_when_secret_missing_or_short(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(create_sidecar_app(adapter=_FakeAdapter()))
+    monkeypatch.delenv("AI_AGENT_SHARED_SECRET", raising=False)
+    assert client.post("/respond", json={"system_prompt": "s", "user_prompt": "hi"}).status_code == 503
+    monkeypatch.setenv("AI_AGENT_SHARED_SECRET", "too-short")
+    assert client.post("/respond", json={"system_prompt": "s", "user_prompt": "hi"}).status_code == 503
+
+
+def test_cli_adapter_rejects_flag_injection_in_model() -> None:
+    adapter = CLIAdapter(cli_name="claude", binary_path="/usr/local/bin/claude")
+    with pytest.raises(AIAgentError, match="Invalid model identifier"):
+        adapter._build_args("--dangerously-skip-permissions")
+    assert adapter._build_args("claude-sonnet-4-20250514")[-2:] == ["--model", "claude-sonnet-4-20250514"]
+
+
+def test_ssrf_guardrail_blocks_dns_alias_to_metadata_and_private_cloud() -> None:
+    from backend.domains.ai_agent.guardrails import AIGuardrailError, validate_endpoint_url
+
+    with patch(
+        "backend.domains.ai_agent.guardrails.socket.getaddrinfo",
+        return_value=[(2, 1, 6, "", ("169.254.169.254", 0))],
+    ):
+        with pytest.raises(AIGuardrailError, match="Link-local"):
+            validate_endpoint_url("http://169.254.169.254.nip.io/latest", allow_private_lan=True)
+
+    with patch(
+        "backend.domains.ai_agent.guardrails.socket.getaddrinfo",
+        return_value=[(2, 1, 6, "", ("10.0.0.5", 0))],
+    ):
+        with pytest.raises(AIGuardrailError, match="Private/loopback"):
+            validate_endpoint_url("https://evil.example.com/v1", allow_private_lan=False)
+
+    with patch("backend.domains.ai_agent.guardrails.socket.getaddrinfo", side_effect=OSError("NXDOMAIN")):
+        with pytest.raises(AIGuardrailError, match="Unable to resolve"):
+            validate_endpoint_url("https://unresolvable.example.com/v1", allow_private_lan=False)
+
+    # IPv4-mapped IPv6 metadata address must be unwrapped and blocked.
+    with pytest.raises(AIGuardrailError, match="Link-local"):
+        validate_endpoint_url("http://[::ffff:169.254.169.254]/latest", allow_private_lan=True)
+
+    # Cloud api_key mode must reject private/loopback URLs even for openai_compat.
+    from backend.domains.ai_agent.transport import AITransportError, AITransportGateway
+
+    gw = AITransportGateway(sidecar_url="http://ai-agent:8090", sidecar_secret=None)
+    with pytest.raises(AITransportError, match="Private/loopback"):
+        gw._resolve_cloud_url("openai_compat", "http://127.0.0.1:1234/v1")

@@ -109,7 +109,7 @@ async def _fetch_openai_style_models(
     timeout: float,
 ) -> list[AIModelInfo]:
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
         resp = await client.get(f"{root_url}/models", headers=headers)
         resp.raise_for_status()
         data = resp.json()
@@ -136,7 +136,7 @@ async def _fetch_openai_style_models(
 
 
 async def _fetch_ollama_style_models(*, root_url: str, timeout: float) -> list[AIModelInfo]:
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
         resp = await client.get(f"{root_url}/api/tags")
         resp.raise_for_status()
         data = resp.json()
@@ -160,7 +160,7 @@ async def _call_openai_style_chat(
     headers: dict[str, str] = {"content-type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
         resp = await client.post(
             f"{root_url}/chat/completions",
             headers=headers,
@@ -187,7 +187,7 @@ async def _call_ollama_style_chat(
     user_prompt: str,
     timeout: float,
 ) -> tuple[str, str]:
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
         resp = await client.post(
             f"{root_url}/api/chat",
             json={
@@ -255,7 +255,7 @@ class AITransportGateway:
         }
         candidate = (base_url or "").strip() or defaults.get(provider, "")
         try:
-            return validate_endpoint_url(candidate, allow_private_lan=(provider == "openai_compat"))
+            return validate_endpoint_url(candidate, allow_private_lan=False)
         except AIGuardrailError as exc:
             raise AITransportError(str(exc), status_code=400) from exc
 
@@ -297,7 +297,7 @@ class AITransportGateway:
 
         async def _do_discover() -> list[AIModelInfo]:
             if provider == "anthropic":
-                async with httpx.AsyncClient(timeout=15.0) as client:
+                async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
                     resp = await client.get(
                         f"{root}/v1/models",
                         headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
@@ -313,7 +313,7 @@ class AITransportGateway:
                     if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
                 ]
             if provider == "gemini":
-                async with httpx.AsyncClient(timeout=15.0) as client:
+                async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
                     resp = await client.get(f"{root}/v1beta/models", headers={"x-goog-api-key": key})
                     resp.raise_for_status()
                     data = resp.json()
@@ -451,7 +451,7 @@ class AITransportGateway:
 
     async def _discover_sidecar_models(self, connection: str) -> ModelDiscoveryResult:
         async def _do_sidecar_models() -> dict[str, Any]:
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
                 resp = await client.get(
                     f"{self._sidecar_url}/models",
                     params={"connection": connection},
@@ -560,7 +560,7 @@ class AITransportGateway:
 
         async def _do_cloud_chat() -> tuple[str, str]:
             if provider == "anthropic":
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
                     resp = await client.post(
                         f"{root}/v1/messages",
                         headers={
@@ -583,7 +583,7 @@ class AITransportGateway:
                 ).strip()
                 return text, str(data.get("model") or resolved_model)
             if provider == "gemini":
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
                     resp = await client.post(
                         f"{root}/v1beta/models/{resolved_model}:generateContent",
                         headers={"x-goog-api-key": key, "content-type": "application/json"},
@@ -733,7 +733,7 @@ class AITransportGateway:
             body["model"] = model.strip()
 
         async def _do_sidecar_chat() -> dict[str, Any]:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
                 resp = await client.post(
                     f"{self._sidecar_url}/respond",
                     headers=_sidecar_headers(self._sidecar_secret),
@@ -786,7 +786,7 @@ class AITransportGateway:
         for attempt in range(1, attempts + 1):
             yielded_any = False
             try:
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
                     async with client.stream(
                         "POST",
                         f"{self._sidecar_url}/stream",

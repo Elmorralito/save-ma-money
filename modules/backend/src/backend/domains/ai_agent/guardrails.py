@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import socket
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -64,7 +65,22 @@ class SurfaceContextSpec:
     data: dict[str, Any] | None = None
 
 
-def validate_endpoint_url(url: str, *, allow_private_lan: bool) -> str:
+def _validate_resolved_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    label: str,
+    allow_private_lan: bool,
+) -> None:
+    """Reject link-local/metadata, multicast, unspecified, and (for cloud) private IPs."""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        raise AIGuardrailError(f"Link-local, multicast, or unspecified IP {label!r} is forbidden")
+    if not allow_private_lan and (ip.is_private or ip.is_loopback or ip.is_reserved):
+        raise AIGuardrailError(f"Private/loopback IP {label!r} is not allowed for public cloud API providers")
+
+
+def validate_endpoint_url(url: str, *, allow_private_lan: bool, resolve_dns: bool = True) -> str:
     """Validate an AI provider HTTP(S) base URL against SSRF and metadata-endpoint abuse.
 
     Args:
@@ -72,6 +88,8 @@ def validate_endpoint_url(url: str, *, allow_private_lan: bool) -> str:
         allow_private_lan: True for local/LAN transports (Ollama, Qwen Financial LoRA,
             OpenAI-compatible LAN servers); False for public cloud APIs (OpenAI,
             Anthropic, Google Gemini).
+        resolve_dns: When True, resolve hostnames via DNS and validate every returned
+            IP address to block rebinding/alias bypasses (e.g. ``169.254.169.254.nip.io``).
 
     Returns:
         Normalized URL string without trailing slash.
@@ -101,14 +119,32 @@ def validate_endpoint_url(url: str, *, allow_private_lan: bool) -> str:
         ip = None
 
     if ip is not None:
-        if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
-            raise AIGuardrailError(f"Link-local, multicast, or unspecified IP {host!r} is forbidden")
-        if not allow_private_lan and (ip.is_private or ip.is_loopback or ip.is_reserved):
-            raise AIGuardrailError(f"Private/loopback IP {host!r} is not allowed for public cloud API providers")
-    elif not allow_private_lan and (
+        _validate_resolved_ip(ip, label=host, allow_private_lan=allow_private_lan)
+        return cleaned
+
+    if not allow_private_lan and (
         host in {"localhost", "host.docker.internal"} or host.endswith((".local", ".internal", ".lan", ".lab.papita"))
     ):
         raise AIGuardrailError(f"Local/LAN hostname {host!r} is not allowed for public cloud API providers")
+
+    if resolve_dns:
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            if not allow_private_lan:
+                raise AIGuardrailError(f"Unable to resolve endpoint hostname {host!r}") from exc
+            return cleaned
+        for info in infos:
+            raw_addr = info[4][0]
+            try:
+                resolved_ip = ipaddress.ip_address(raw_addr)
+            except ValueError:
+                continue
+            _validate_resolved_ip(
+                resolved_ip,
+                label=f"{host} -> {raw_addr}",
+                allow_private_lan=allow_private_lan,
+            )
 
     return cleaned
 

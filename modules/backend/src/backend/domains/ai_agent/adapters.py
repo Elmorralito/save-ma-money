@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -47,11 +48,13 @@ _CLI_SPECS: dict[str, tuple[str, list[str]]] = {
     "claude": ("claude", ["-p", "--output-format", "text", "--tools", ""]),
     # Antigravity CLI non-interactive single-turn print mode (`-p` takes the prompt).
     "agy": ("agy", ["--output-format", "text", "--disable-slash-commands", "-p"]),
-    # OpenAI Codex / GPT CLI non-interactive exec mode.
-    "codex": ("codex", ["exec", "--skip-git-repo-check"]),
+    # OpenAI Codex / GPT CLI non-interactive exec mode locked to read-only sandbox.
+    "codex": ("codex", ["exec", "--skip-git-repo-check", "--sandbox", "read-only"]),
     # Cursor agent CLI non-interactive print mode.
     "cursor": ("cursor", ["agent", "--print"]),
 }
+
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 _CLI_MODEL_FLAGS: dict[str, str] = {
     "claude": "--model",
@@ -245,6 +248,8 @@ class CLIAdapter:
         cleaned = (model or "").strip()
         if not cleaned or cleaned.lower() == "default":
             return args
+        if not _MODEL_ID_RE.fullmatch(cleaned):
+            raise AIAgentError(f"Invalid model identifier {cleaned!r}")
         flag = _CLI_MODEL_FLAGS.get(self._cli_name)
         if not flag:
             return args
@@ -266,12 +271,13 @@ class CLIAdapter:
 
         combined_prompt = _compose_cli_prompt(system_prompt, user_prompt)
         cli_args = self._build_args(model)
+        prompt_args = [combined_prompt] if self._cli_name == "agy" else ["--", combined_prompt]
 
         async def _run_once() -> AIResponse:
             proc = await asyncio.create_subprocess_exec(
                 resolved,
                 *cli_args,
-                combined_prompt,
+                *prompt_args,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=_scrubbed_subprocess_env(),
@@ -337,7 +343,7 @@ class OllamaAdapter:
 
     async def health(self) -> bool:
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
                 resp = await client.get(f"{self._base_url}/api/tags")
                 return resp.status_code == 200
         except httpx.HTTPError:
@@ -345,7 +351,7 @@ class OllamaAdapter:
 
     async def list_models(self) -> list[AIModelInfo]:
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
                 resp = await client.get(f"{self._base_url}/api/tags")
                 if resp.status_code != 200:
                     return []
@@ -377,7 +383,7 @@ class OllamaAdapter:
         }
 
         async def _do_post() -> dict[str, object]:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
                 resp = await client.post(f"{self._base_url}/api/chat", json=payload)
                 resp.raise_for_status()
                 return dict(resp.json())
@@ -443,7 +449,7 @@ class OpenAICompatAdapter:
 
     async def health(self) -> bool:
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
                 resp = await client.get(f"{self._base_url}/models", headers=self._headers())
                 return resp.status_code == 200
         except httpx.HTTPError:
@@ -451,7 +457,7 @@ class OpenAICompatAdapter:
 
     async def list_models(self) -> list[AIModelInfo]:
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
                 resp = await client.get(f"{self._base_url}/models", headers=self._headers())
                 if resp.status_code != 200:
                     return []
@@ -481,7 +487,7 @@ class OpenAICompatAdapter:
             ],
         }
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
                 resp = await client.post(
                     f"{self._base_url}/chat/completions",
                     json=payload,

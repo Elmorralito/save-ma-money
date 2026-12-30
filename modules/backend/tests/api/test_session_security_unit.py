@@ -82,6 +82,31 @@ class TestSessionRevocationRedis:
         assert "in-process state only" in caplog.text
 
 
+class TestOAuthTxnRedisStore:
+    """Redis GETDEL backing for single-use OAuth PKCE transactions."""
+
+    def test_store_and_consume_use_redis_set_and_getdel(self) -> None:
+        from papita_txnsapi.core.oauth_txns import consume_oauth_txn, store_oauth_txn
+
+        client = MagicMock()
+        client.getdel.return_value = b'{"state": "s1", "code_verifier": "cv1"}'
+        store_oauth_txn("txn-1", {"state": "s1", "code_verifier": "cv1"}, ttl_seconds=600, redis_client=client)
+        client.set.assert_called_once()
+        result = consume_oauth_txn("txn-1", redis_client=client)
+        assert result == {"state": "s1", "code_verifier": "cv1"}
+        client.getdel.assert_called_once()
+
+    def test_store_and_consume_fall_back_to_memory_on_redis_error(self) -> None:
+        from papita_txnsapi.core.oauth_txns import consume_oauth_txn, store_oauth_txn
+
+        client = MagicMock()
+        client.set.side_effect = RedisError("down")
+        client.getdel.side_effect = RedisError("down")
+        store_oauth_txn("txn-2", {"state": "s2"}, ttl_seconds=600, redis_client=client)
+        assert consume_oauth_txn("txn-2", redis_client=client) == {"state": "s2"}
+        assert consume_oauth_txn("txn-2", redis_client=client) is None
+
+
 class TestSessionRevocationLocalState:
     """In-process revocation map: pruning and the size cap."""
 

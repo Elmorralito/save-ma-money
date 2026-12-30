@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -38,9 +39,11 @@ SCRUBBED_ENV_PREFIXES = (
 CLI_SPECS: dict[str, tuple[str, list[str]]] = {
     "agy": ("agy", ["--output-format", "text", "--disable-slash-commands", "-p"]),
     "claude": ("claude", ["-p", "--output-format", "text", "--tools", ""]),
-    "codex": ("codex", ["exec", "--skip-git-repo-check"]),
+    "codex": ("codex", ["exec", "--skip-git-repo-check", "--sandbox", "read-only"]),
     "cursor": ("cursor", ["agent", "--print"]),
 }
+
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 CLI_MODEL_FLAGS: dict[str, str] = {
     "agy": "--model",
@@ -124,6 +127,8 @@ def build_cli_args(cli_name: str, model: str | None) -> list[str]:
     cleaned = (model or "").strip()
     if not cleaned or cleaned.lower() == "default":
         return args
+    if not _MODEL_ID_RE.fullmatch(cleaned):
+        raise ValueError(f"Invalid model identifier: {cleaned!r}")
     flag = CLI_MODEL_FLAGS.get(cli_name)
     if not flag:
         return args
@@ -229,11 +234,15 @@ def handle_chat(
     if not resolved:
         return {"ok": False, "error": f"Local CLI binary {cli_name!r} not found in PATH."}
 
-    cli_args = build_cli_args(cli_name, model)
+    try:
+        cli_args = build_cli_args(cli_name, model)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     combined = compose_prompt(system_prompt, user_prompt)
+    prompt_args = [combined] if cli_name == "agy" else ["--", combined]
     try:
         proc = subprocess.run(
-            [resolved, *cli_args, combined],
+            [resolved, *cli_args, *prompt_args],
             capture_output=True,
             timeout=DEFAULT_TIMEOUT_SECONDS,
             env=_scrubbed_env(),

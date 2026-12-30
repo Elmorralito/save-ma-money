@@ -13,24 +13,43 @@
 
       const health = res.nativeHealth || {};
       if (hostStatusEl) {
-        hostStatusEl.innerHTML = health.ok
-          ? '<span class="pill ok">Native host connected</span>'
-          : `<span class="pill err">Native host not ready</span><div class="muted" style="margin-top:4px">${health.error || "Run install_native_host.sh"}</div>`;
+        hostStatusEl.textContent = "";
+        const pill = document.createElement("span");
+        pill.className = health.ok ? "pill ok" : "pill err";
+        pill.textContent = health.ok ? "Native host connected" : "Native host not ready";
+        hostStatusEl.appendChild(pill);
+        if (!health.ok) {
+          const detail = document.createElement("div");
+          detail.className = "muted";
+          detail.style.marginTop = "4px";
+          detail.textContent = health.error || "Run install_native_host.sh";
+          hostStatusEl.appendChild(detail);
+        }
       }
 
       if (cliListEl) {
+        cliListEl.textContent = "";
         const clis = Array.isArray(health.clis) ? health.clis : [];
         if (clis.length === 0) {
-          cliListEl.innerHTML = '<div class="muted">No CLI probe data yet.</div>';
+          const empty = document.createElement("div");
+          empty.className = "muted";
+          empty.textContent = "No CLI probe data yet.";
+          cliListEl.appendChild(empty);
         } else {
-          cliListEl.innerHTML =
-            "<strong>Detected local CLIs</strong>" +
-            clis
-              .map(
-                (c) =>
-                  `<div class="row"><code>${c.id}</code><span class="pill ${c.ready ? "ok" : "err"}">${c.ready ? "ready" : "missing"}</span></div>`,
-              )
-              .join("");
+          const title = document.createElement("strong");
+          title.textContent = "Detected local CLIs";
+          cliListEl.appendChild(title);
+          for (const c of clis) {
+            const row = document.createElement("div");
+            row.className = "row";
+            const code = document.createElement("code");
+            code.textContent = String(c.id || "");
+            const pill = document.createElement("span");
+            pill.className = c.ready ? "pill ok" : "pill err";
+            pill.textContent = c.ready ? "ready" : "missing";
+            row.append(code, pill);
+            cliListEl.appendChild(row);
+          }
         }
       }
 
