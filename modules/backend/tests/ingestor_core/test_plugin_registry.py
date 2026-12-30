@@ -315,14 +315,20 @@ def test_registry_default_allowlist_blocks_untrusted_and_wrong_interface(monkeyp
 
     def _fake_entry_points(*, group: str) -> list[_FakeEP]:
         if group == registry_mod.SOURCES_EP_GROUP:
-            return [_FakeEP("evil-third-party", _DummySource), _FakeEP("gmail", _NotASource)]
+            return [
+                _FakeEP("evil-third-party", _DummySource),
+                _FakeEP("gmail", _NotASource),
+                _FakeEP("nequi-email", "not-callable"),
+                _FakeEP("gmail", _DummySource),
+            ]
         return []
 
     monkeypatch.delenv("PAPITA_INGESTOR_ENABLED_PLUGINS", raising=False)
     monkeypatch.setattr(registry_mod.metadata, "entry_points", _fake_entry_points)
     reg = ConnectorRegistry()
-    assert reg.discover_entry_points() == 0
-    assert reg.source_ids() == []
+    # Only the valid built-in class matching BaseIngestorSource is loaded.
+    assert reg.discover_entry_points() == 1
+    assert reg.source_ids() == ["gmail"]
 
 
 def test_core_execute_with_run_status_handles_failures_and_errors() -> None:

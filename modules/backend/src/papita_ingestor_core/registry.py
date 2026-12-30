@@ -142,9 +142,9 @@ class ConnectorRegistry:
                 except Exception as exc:  # pylint: disable=broad-except
                     logger.warning("Failed to load entry point %s:%s: %s", group, ep.name, exc)
                     continue
-                if isinstance(factory, type) and not issubclass(factory, expected_base):
+                if not callable(factory) or (isinstance(factory, type) and not issubclass(factory, expected_base)):
                     logger.warning(
-                        "Rejected entry point %s:%s: %s is not a subclass of %s",
+                        "Rejected entry point %s:%s: %r does not implement %s",
                         group,
                         ep.name,
                         factory,
@@ -305,6 +305,7 @@ def reset_default_registry() -> None:
 
 __all__ = [
     "ConnectorRegistry",
+    "DEFAULT_BUILTIN_ALLOWLIST",
     "IMPORTERS_EP_GROUP",
     "PARSERS_EP_GROUP",
     "SOURCES_EP_GROUP",
