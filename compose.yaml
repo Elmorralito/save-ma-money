@@ -36,7 +36,7 @@ volumes:
 services:
   postgres-db:
     container_name: "postgresql-${COMPOSE_NAME:-papita-transactions}"
-    image: postgres:15-alpine
+    image: postgres:15-alpine@sha256:9b8a3e9df409af98166c2faa940273f65a7a09fe4d5639c12027106aaaf3f8c1
     restart: unless-stopped
     networks:
       - papita-local-net
@@ -65,7 +65,7 @@ services:
 
   redis:
     container_name: "redis-${COMPOSE_NAME:-papita-transactions}"
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     networks:
       - papita-local-net
@@ -228,7 +228,7 @@ services:
   # gRPC for workers on this network: hatchet-lite:7077
   hatchet-postgres:
     profiles: ["ingestor-orchestrator"]
-    image: postgres:15-alpine
+    image: postgres:15-alpine@sha256:9b8a3e9df409af98166c2faa940273f65a7a09fe4d5639c12027106aaaf3f8c1
     container_name: "${COMPOSE_NAME:-papita-transactions}-hatchet-postgres"
     restart: unless-stopped
     networks:
@@ -249,7 +249,7 @@ services:
 
   hatchet-lite:
     profiles: ["ingestor-orchestrator"]
-    image: ghcr.io/hatchet-dev/hatchet/hatchet-lite-dev:latest
+    image: ghcr.io/hatchet-dev/hatchet/hatchet-lite-dev:latest@sha256:8ad4841ea38df37c73dadcd035af7cbea29e06ee05b0df95b3bb3ad2efb862e0
     pull_policy: missing
     container_name: "${COMPOSE_NAME:-papita-transactions}-hatchet-lite"
     restart: unless-stopped
@@ -284,7 +284,7 @@ services:
   # One-shot: write a local worker token the ingestor container can read.
   hatchet-token:
     profiles: ["ingestor-orchestrator"]
-    image: ghcr.io/hatchet-dev/hatchet/hatchet-lite-dev:latest
+    image: ghcr.io/hatchet-dev/hatchet/hatchet-lite-dev:latest@sha256:8ad4841ea38df37c73dadcd035af7cbea29e06ee05b0df95b3bb3ad2efb862e0
     pull_policy: missing
     container_name: "${COMPOSE_NAME:-papita-transactions}-hatchet-token"
     networks:

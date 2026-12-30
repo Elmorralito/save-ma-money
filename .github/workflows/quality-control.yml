@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Poetry environment
         uses: ./.github/actions/setup-poetry
@@ -37,7 +37,7 @@ jobs:
           with-groups: development,pre-commit
 
       - name: Run lint and format checks (pre-commit)
-        uses: pre-commit/action@v3.0.1
+        uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
         env:
           # Local-only hooks; web quality runs in frontend-quality.yml.
           SKIP: mcp-config-validate,web-eslint,web-prettier,web-tsc,web-vitest-related
