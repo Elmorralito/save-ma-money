@@ -26,18 +26,30 @@ SOURCES_EP_GROUP = "papita.ingestor.sources"
 PARSERS_EP_GROUP = "papita.ingestor.parsers"
 IMPORTERS_EP_GROUP = "papita.ingestor.importers"
 
+DEFAULT_BUILTIN_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "gmail",
+        "bancolombia-email",
+        "global66-email",
+        "nequi-email",
+        "nu-email",
+        "fallback-email",
+        "ibkr-activity-csv",
+    }
+)
+
 SourceFactory = Callable[..., BaseIngestorSource]
 ParserFactory = Callable[..., BaseRecordParser]
 ImporterFactory = Callable[..., BaseBatchImporter]
 
 
-def _parse_enabled_allowlist(raw: str | None = None) -> set[str] | None:
-    """Parse ``PAPITA_INGESTOR_ENABLED_PLUGINS`` CSV allowlist when set."""
+def _parse_enabled_allowlist(raw: str | None = None) -> set[str]:
+    """Parse ``PAPITA_INGESTOR_ENABLED_PLUGINS`` CSV allowlist, defaulting to built-in plugins."""
     value = os.environ.get("PAPITA_INGESTOR_ENABLED_PLUGINS") if raw is None else raw
     if not value or not value.strip():
-        return None
+        return set(DEFAULT_BUILTIN_ALLOWLIST)
     items = {part.strip() for part in value.split(",") if part.strip()}
-    return items or None
+    return items or set(DEFAULT_BUILTIN_ALLOWLIST)
 
 
 class ConnectorRegistry:
@@ -116,19 +128,28 @@ class ConnectorRegistry:
         """
         effective_allowlist = allowlist if allowlist is not None else _parse_enabled_allowlist()
         loaded = 0
-        group_map: tuple[tuple[str, Callable[..., None]], ...] = (
-            (SOURCES_EP_GROUP, self.register_source),
-            (PARSERS_EP_GROUP, self.register_parser),
-            (IMPORTERS_EP_GROUP, self.register_importer),
+        group_map: tuple[tuple[str, type[Any], Callable[..., None]], ...] = (
+            (SOURCES_EP_GROUP, BaseIngestorSource, self.register_source),
+            (PARSERS_EP_GROUP, BaseRecordParser, self.register_parser),
+            (IMPORTERS_EP_GROUP, BaseBatchImporter, self.register_importer),
         )
-        for group, registrar in group_map:
+        for group, expected_base, registrar in group_map:
             for ep in metadata.entry_points(group=group):
-                if effective_allowlist is not None and ep.name not in effective_allowlist:
+                if ep.name not in effective_allowlist:
                     continue
                 try:
                     factory = ep.load()
                 except Exception as exc:  # pylint: disable=broad-except
                     logger.warning("Failed to load entry point %s:%s: %s", group, ep.name, exc)
+                    continue
+                if isinstance(factory, type) and not issubclass(factory, expected_base):
+                    logger.warning(
+                        "Rejected entry point %s:%s: %s is not a subclass of %s",
+                        group,
+                        ep.name,
+                        factory,
+                        expected_base.__name__,
+                    )
                     continue
                 registrar(ep.name, factory, replace=replace)
                 loaded += 1
