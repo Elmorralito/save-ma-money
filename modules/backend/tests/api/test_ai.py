@@ -66,6 +66,8 @@ def _build_client(
 
 def test_ai_routes_require_auth(client: TestClient) -> None:
     assert client.get("/api/v1/ai/status").status_code == 401
+    assert client.get("/api/v1/ai/config").status_code == 401
+    assert client.put("/api/v1/ai/config", json={"enabled": True}).status_code == 401
     assert client.post("/api/v1/ai/chat", json={"prompt": "Hello"}).status_code == 401
     assert client.post("/api/v1/ai/chat/stream", json={"prompt": "Hello"}).status_code == 401
 
@@ -75,10 +77,13 @@ def test_ai_fails_closed_when_disabled_or_owner_not_configured() -> None:
 
     disabled_client = _build_client(owner=owner, ai_enabled=False, allowed_owner_id=str(owner.id))
     assert disabled_client.post("/api/v1/ai/chat", json={"prompt": "Summary?"}).status_code == 503
+    assert disabled_client.get("/api/v1/ai/config").status_code == 503
+    assert disabled_client.put("/api/v1/ai/config", json={"enabled": True}).status_code == 503
     assert disabled_client.get("/api/v1/ai/status").json()["enabled"] is False
 
     unconfigured_owner_client = _build_client(owner=owner, ai_enabled=True, allowed_owner_id=None)
     assert unconfigured_owner_client.post("/api/v1/ai/chat", json={"prompt": "Summary?"}).status_code == 503
+    assert unconfigured_owner_client.get("/api/v1/ai/config").status_code == 503
 
 
 def test_ai_rejects_other_tenants_with_403() -> None:
@@ -87,6 +92,8 @@ def test_ai_rejects_other_tenants_with_403() -> None:
     tc = _build_client(owner=owner, ai_enabled=True, allowed_owner_id=other_owner_id)
 
     assert tc.post("/api/v1/ai/chat", json={"prompt": "Summary?"}).status_code == 403
+    assert tc.get("/api/v1/ai/config").status_code == 403
+    assert tc.put("/api/v1/ai/config", json={"enabled": True}).status_code == 403
     assert tc.get("/api/v1/ai/status").json() == {
         "enabled": False,
         "available": False,

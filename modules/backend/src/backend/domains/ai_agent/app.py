@@ -27,6 +27,7 @@ from backend.domains.ai_agent.adapters import (
 )
 
 _SHARED_SECRET_HEADER = "X-Papita-AI-Secret"
+_MIN_SHARED_SECRET_LENGTH = 32
 
 
 class SidecarPromptRequest(BaseModel):
@@ -101,10 +102,13 @@ class SidecarHealthResponse(BaseModel):
 def _verify_shared_secret(
     x_papita_ai_secret: Annotated[str | None, Header(alias=_SHARED_SECRET_HEADER)] = None,
 ) -> None:
-    """Enforce internal shared-secret auth when ``AI_AGENT_SHARED_SECRET`` is set."""
+    """Fail-closed internal shared-secret auth requiring ``AI_AGENT_SHARED_SECRET`` (>= 32 chars)."""
     expected = (os.environ.get("AI_AGENT_SHARED_SECRET") or "").strip()
-    if not expected:
-        return
+    if len(expected) < _MIN_SHARED_SECRET_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI_AGENT_SHARED_SECRET must be configured with at least 32 characters",
+        )
     provided = (x_papita_ai_secret or "").strip()
     if not provided or not hmac.compare_digest(provided, expected):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid AI sidecar secret")

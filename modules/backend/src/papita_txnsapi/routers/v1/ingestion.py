@@ -46,6 +46,7 @@ from papita_ingestor_email.parsers.security import redact_sensitive_text
 from papita_txnsapi.config.settings import Settings, get_settings
 from papita_txnsapi.core.cache import CacheNamespace, bump_cache_versions
 from papita_txnsapi.core.oauth_txns import consume_oauth_txn, store_oauth_txn
+from papita_txnsapi.core.redis import get_redis_from_app
 from papita_txnsapi.dependencies.auth import get_current_owner
 from papita_txnsapi.dependencies.pagination import PaginationParams, get_pagination
 from papita_txnsapi.dependencies.rate_limit import enforce_tenant_api_rate_limit
@@ -523,6 +524,7 @@ def start_gmail_oauth(
             "callback_uri": callback_uri,
         },
         ttl_seconds=600,
+        redis_client=get_redis_from_app(request.app),
     )
     response.set_cookie(key=_GMAIL_OAUTH_STATE_COOKIE, value=flow_handle, **cookie_kwargs)
     return response
@@ -540,7 +542,10 @@ def gmail_oauth_callback(
     error: str | None = None,
 ) -> RedirectResponse:
     """Complete per-user Gmail OAuth and store encrypted refresh token on ingestion_connections."""
-    txn = consume_oauth_txn(request.cookies.get(_GMAIL_OAUTH_STATE_COOKIE))
+    txn = consume_oauth_txn(
+        request.cookies.get(_GMAIL_OAUTH_STATE_COOKIE),
+        redis_client=get_redis_from_app(request.app),
+    )
     expected_state = txn.get("state") if txn else None
     code_verifier = txn.get("code_verifier") if txn else None
     owner_raw = txn.get("owner_id") if txn else None

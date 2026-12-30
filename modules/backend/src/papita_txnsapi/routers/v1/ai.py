@@ -181,8 +181,10 @@ def _assemble_system_prompt(
 @router.get("/config", response_model=AIConfigResponse)
 def get_ai_config(
     owner: Annotated[UsersDTO, Depends(get_current_owner)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> AIConfigResponse:
     """Return owner's saved LLM/CLI/LAN configuration (API keys are never returned in plaintext)."""
+    _require_ai_owner(owner, settings)
     return _config_response_from_dict(_read_ai_config(owner))
 
 
@@ -194,6 +196,7 @@ def update_ai_config(
     users_service: Annotated[UsersService, Depends(get_users_service)],
 ) -> AIConfigResponse:
     """Persist owner's AI provider, mode, permissions, exact model ID, and Fernet-encrypted key."""
+    _require_ai_owner(owner, settings)
     cfg = _read_ai_config(owner)
     if payload.enabled is not None:
         cfg["enabled"] = payload.enabled
@@ -217,7 +220,9 @@ def update_ai_config(
                 .strip()
                 .lower()
             )
-            allow_private = effective_mode == "lan_local" or effective_conn in LAN_LOCAL_PROVIDERS | {"openai_compat"}
+            allow_private = effective_mode == "lan_local" or (
+                effective_mode != "api_key" and effective_conn in LAN_LOCAL_PROVIDERS
+            )
             try:
                 cleaned_url = validate_endpoint_url(cleaned_url, allow_private_lan=allow_private)
             except AIGuardrailError as exc:

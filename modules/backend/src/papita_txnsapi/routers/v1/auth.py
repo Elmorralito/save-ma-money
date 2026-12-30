@@ -542,7 +542,13 @@ def oauth_callback_get(
     if not _has_direct_google_oauth(settings):
         raise _google_not_configured()
 
-    txn = consume_oauth_txn(request.cookies.get(_OAUTH_VERIFIER_COOKIE)) or {}
+    txn = (
+        consume_oauth_txn(
+            request.cookies.get(_OAUTH_VERIFIER_COOKIE),
+            redis_client=get_redis_from_app(request.app),
+        )
+        or {}
+    )
     code_verifier = txn.get("code_verifier")
     state_ok = bool(state and txn.get("state") and secrets.compare_digest(state, str(txn["state"])))
     redirect_uri = txn.get("redirect_to") or _oauth_callback_uri(settings, request)
@@ -630,6 +636,7 @@ def start_oauth(
             "next_path": _sanitize_return_to(return_to),
         },
         ttl_seconds=_OAUTH_COOKIE_MAX_AGE,
+        redis_client=get_redis_from_app(request.app),
     )
     response = RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
     response.set_cookie(

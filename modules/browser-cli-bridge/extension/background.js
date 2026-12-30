@@ -87,10 +87,35 @@ chrome.windows.onRemoved.addListener((closedWindowId) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+function originFromSender(sender) {
+  if (typeof sender?.origin === "string" && sender.origin && sender.origin !== "null") {
+    return sender.origin;
+  }
+  if (typeof sender?.url === "string" && sender.url) {
+    try {
+      const parsed = new URL(sender.url);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
+    const extPrefix = chrome.runtime.getURL("");
+    const isSameExtension = sender?.id === chrome.runtime.id;
+    const isExtensionPage = isSameExtension && typeof sender?.url === "string" && sender.url.startsWith(extPrefix);
+
     // Internal decision from consent.html
     if (message?.type === "consent_decision") {
+      if (!isExtensionPage) {
+        sendResponse({ ok: false, error: "Forbidden sender." });
+        return;
+      }
       const entry = pendingConsents.get(message.consentId);
       if (!entry) {
         sendResponse({ ok: false });
@@ -108,6 +133,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     // Internal popup actions
     if (message?.type === "popup_get_state") {
+      if (!isExtensionPage) {
+        sendResponse({ ok: false, error: "Forbidden sender." });
+        return;
+      }
       const approved = await getApprovedOrigins();
       let nativeHealth = { ok: false, error: "Native host not registered." };
       try {
@@ -120,13 +149,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     if (message?.type === "popup_revoke_origin") {
+      if (!isExtensionPage) {
+        sendResponse({ ok: false, error: "Forbidden sender." });
+        return;
+      }
       await setOriginApproved(String(message.origin || ""), false);
       sendResponse({ ok: true });
       return;
     }
 
-    // Webpage bridge requests
-    const origin = typeof message?.origin === "string" ? message.origin : "";
+    // Webpage bridge requests — never trust message.origin; derive origin from sender.
+    if (!isSameExtension) {
+      sendResponse({ ok: false, error: "Forbidden sender." });
+      return;
+    }
+    const origin = originFromSender(sender);
     const action = message?.action;
     const payload = message?.payload && typeof message.payload === "object" ? message.payload : {};
 

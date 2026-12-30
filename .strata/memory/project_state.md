@@ -15,6 +15,11 @@ Google sign-in (OAuth PKCE) both mint stateless HS256 JWTs (`/api/v1/auth/*`,
 
 ### Last completed (this session)
 
+- **Track 2 security hardening (`fix/track2-security-hardening`):**
+  - Hardened AI sidecar auth (`app.py`: fail-closed HTTP 503 unless `AI_AGENT_SHARED_SECRET` ≥ 32 chars), enforced `_require_ai_owner()` on `GET`/`PUT /api/v1/ai/config`, blocked private IPs for `openai_compat` in `api_key` mode, added DNS-resolving SSRF checks (unwrapping IPv4-mapped IPv6 addresses) and `follow_redirects=False` across `ai_agent/{guardrails,transport,adapters}.py`.
+  - Bound local Compose `postgres-db`, `redis`, and `hatchet-lite` ports to `127.0.0.1`, switched Postgres to `scram-sha-256`, and enabled Redis `protected-mode yes` + `--requirepass` (`REDIS_PASSWORD`).
+  - Validated CLI `model` IDs against a strict regex, locked `codex` to `--sandbox read-only`, added `--` before positional prompts, and hardened `modules/browser-cli-bridge` extension (`sender.id`/`sender.url` checks, derived origin, no `innerHTML` XSS).
+  - Backed `papita_txnsapi/core/oauth_txns.py` with Redis `SET ... EX` + atomic `GETDEL` (with in-memory fallback) and wired `auth.py` and `ingestion.py` routers.
 - **Self-hosted single-owner AI sidecar (`feat/self-hosted-ai-agent-sidecar`):**
   - Added optional Compose profile `ai-agent` (`backend.domains.ai_agent.{adapters,app}`) with `AIAgentRegistry` supporting simultaneous API (`ollama`, `openai_compat`) and headless CLI (`cli:claude`, `cli:agy`, `cli:cursor`) connections, scrubbed subprocess env (`shell=False`, no tools), constant-time `X-Papita-AI-Secret`, and SSE streaming.
   - Exposed `/api/v1/ai/{status,chat,chat/stream}` in `papita_txnsapi` with fail-closed single-owner lock (`AI_AGENT_ENABLED` + `AI_AGENT_ALLOWED_OWNER_ID`), rate limiting, and redacted aggregated financial-health context; added nginx SSE location (`proxy_buffering off`) and synced `openapi.json` + `api.d.ts`.
