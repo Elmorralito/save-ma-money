@@ -299,6 +299,38 @@ def test_registry_entry_points_allowlist_and_resolve_importer(monkeypatch: pytes
         reg.get_importer("does-not-exist")
 
 
+def test_registry_default_allowlist_blocks_untrusted_and_wrong_interface(monkeypatch: pytest.MonkeyPatch) -> None:
+    from papita_ingestor_core import registry as registry_mod
+
+    class _FakeEP:
+        def __init__(self, name: str, obj: object) -> None:
+            self.name = name
+            self._obj = obj
+
+        def load(self) -> object:
+            return self._obj
+
+    class _NotASource:
+        pass
+
+    def _fake_entry_points(*, group: str) -> list[_FakeEP]:
+        if group == registry_mod.SOURCES_EP_GROUP:
+            return [
+                _FakeEP("evil-third-party", _DummySource),
+                _FakeEP("gmail", _NotASource),
+                _FakeEP("nequi-email", "not-callable"),
+                _FakeEP("gmail", _DummySource),
+            ]
+        return []
+
+    monkeypatch.delenv("PAPITA_INGESTOR_ENABLED_PLUGINS", raising=False)
+    monkeypatch.setattr(registry_mod.metadata, "entry_points", _fake_entry_points)
+    reg = ConnectorRegistry()
+    # Only the valid built-in class matching BaseIngestorSource is loaded.
+    assert reg.discover_entry_points() == 1
+    assert reg.source_ids() == ["gmail"]
+
+
 def test_core_execute_with_run_status_handles_failures_and_errors() -> None:
     from unittest.mock import MagicMock
 
